@@ -28,7 +28,10 @@ An open-source GPU/PC tuning and monitoring tool, built to go beyond MSI Afterbu
 - Kombustor stress test (separate download)
 - Remote server for the Afterburner Android/iOS app
 
-## 2. What NovaTune has now (v0.1)
+## 2. What NovaTune has now
+
+The interface has six pages: **Overview** (four live gauges and four 5-minute charts), **Tuning**, **Cooling & Safety**, **Games**, **Sensors** (searchable) and **Settings**. Gauges and charts are drawn in code, so there is no charting dependency.
+
 
 | Feature | Status |
 |---|---|

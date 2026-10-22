@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using LibreHardwareMonitor.Hardware;
@@ -8,12 +11,14 @@ namespace NovaTune;
 
 public partial class MainWindow : Window
 {
-    const int N = 300; // graph history, seconds
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+    static Brush B(string hex) { var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!; b.Freeze(); return b; }
+    static readonly Brush Green = B("#34D399"), Amber = B("#FBBF24"), Red = B("#F87171");
     readonly SensorService _s = new();
     readonly NvapiTuner _nv = new();
     readonly Dashboard _dash = new();
     readonly DispatcherTimer _t = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly List<float> _hT = new(), _hL = new(), _hP = new();
+    double _peakP, _peakC;
     List<FanPoint> _curve = FanCurve.Default;
     StreamWriter? _log;
     double _wh;
@@ -26,12 +31,34 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        NvInfo.Text = _nv.Available ? "NVAPI: " + _nv.GpuName : "NVAPI unavailable: " + _nv.Error;
+        NvInfo.Text = _nv.Available ? _nv.GpuName : "NVAPI unavailable: " + _nv.Error;
+        StatusText.Text = "Ready.";
+        ShowCurve();
+        NavOverview.IsChecked = true;
         if (_s.Error is not null) StatusText.Text = "Sensors unavailable: " + _s.Error;
         _t.Tick += (_, _) => Tick();
         _t.Start();
         Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); _s.FanAuto(); _s.Dispose(); _nv.Dispose(); };
     }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var h = new WindowInteropHelper(this).Handle;
+        int on = 1, cap = 0x120D0B; // dark title bar, caption colour #0B0D12 (BGR)
+        DwmSetWindowAttribute(h, 20, ref on, 4);
+        DwmSetWindowAttribute(h, 35, ref cap, 4);
+    }
+
+    void Nav(object s, RoutedEventArgs e)
+    {
+        var tag = (string)((RadioButton)s).Tag;
+        foreach (var p in new FrameworkElement[] { PageOverview, PageTuning, PageCooling, PageGames, PageSensors, PageSettings })
+            p.Visibility = p.Name == tag ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "PageGames") GameList.ItemsSource = GameProfileStore.Load().Keys.ToList();
+    }
+
+    void ShowCurve() => CurveText.Text = string.Join("   ·   ", _curve.Select(p => $"{p.Temp:0}°C → {p.Pct:0}%"));
 
     static string F(float? v, string unit) => v is float x ? $"{x:0} {unit}" : "--";
     static float? R(float? v) => v is float x ? MathF.Round(x) : null;
@@ -47,24 +74,29 @@ public partial class MainWindow : Window
     {
         _tick++;
         var r = _s.Poll();
-        Grid.ItemsSource = r;
+        if (PageSensors.Visibility == Visibility.Visible)
+        {
+            var q = FilterBox.Text.Trim();
+            SensorGrid.ItemsSource = q == "" ? r : r.Where(x =>
+                x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Hardware.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
         var temp = _s.GpuTemp();
         var load = _s.GpuValue(SensorType.Load, "Core");
         var power = _s.GpuValue(SensorType.Power);
         var clock = _s.GpuValue(SensorType.Clock, "Core");
-        Summary.Text = $"GPU {F(temp, "°C")} · {F(load, "%")} · {F(power, "W")} · {F(clock, "MHz")}";
+        float tv = temp ?? 0, lv = load ?? 0, pv = power ?? 0, cv = clock ?? 0;
+        GTemp.Value = tv; GTemp.Accent = tv < 70 ? Green : tv < 82 ? Amber : Red;
+        GLoad.Value = lv; GPower.Value = pv; GClock.Value = cv;
+        _peakP = Math.Max(_peakP, pv); _peakC = Math.Max(_peakC, cv);
+        GPower.Max = Math.Max(100, Math.Ceiling(_peakP / 50) * 50);
+        GClock.Max = Math.Max(2000, Math.Ceiling(_peakC / 500) * 500);
+        ChartTemp.Push(tv); ChartLoad.Push(lv); ChartPower.Push(pv); ChartClock.Push(cv);
 
         // Energy and cost
         var now = DateTime.Now; var dt = (now - _last).TotalSeconds; _last = now;
         if (power is float pw) _wh += pw * dt / 3600.0;
         var kwh = _wh / 1000.0;
         EnergyText.Text = $"Energy since reset: {kwh:0.000} kWh · cost {kwh * D(PriceBox.Text, 0.10):0.00}";
-
-        // Graphs
-        Push(_hT, temp ?? 0); Push(_hL, load ?? 0); Push(_hP, power ?? 0);
-        TempLine.Points = Pts(_hT, 100);
-        LoadLine.Points = Pts(_hL, 100);
-        PowerLine.Points = Pts(_hP, Math.Max(100, _hP.Max()));
 
         try { Watchdog(temp); if (_tick % 3 == 0) GameWatch(); }
         catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
@@ -86,22 +118,11 @@ public partial class MainWindow : Window
         else { _log?.Dispose(); _log = null; }
     }
 
-    static void Push(List<float> l, float v) { l.Add(v); if (l.Count > N) l.RemoveAt(0); }
-
-    PointCollection Pts(List<float> l, double max)
-    {
-        double w = GraphCanvas.ActualWidth, h = GraphCanvas.ActualHeight;
-        var pc = new PointCollection();
-        for (int i = 0; i < l.Count; i++)
-            pc.Add(new Point(w * i / (N - 1), h - h * Math.Min(l[i], max) / max));
-        return pc;
-    }
-
     // Safety watchdog: fans to 100% above the soft limit, overclock reset above the hard limit.
     void Watchdog(float? temp)
     {
         if (WatchBox.IsChecked != true || temp is not float t) return;
-        double soft = D(SoftLimitBox.Text, 85), hard = D(HardLimitBox.Text, 92);
+        double soft = SoftSlider.Value, hard = HardSlider.Value;
         if (t >= soft)
         {
             if (!_tripped) { System.Media.SystemSounds.Exclamation.Play(); StatusText.Text = $"Watchdog: {t:0} °C, fans forced to 100%"; }
@@ -147,7 +168,7 @@ public partial class MainWindow : Window
     }
 
     Profile CurrentProfile() => new(int.Parse(PowerBox.Text), ClockBox.Text, AutoFan.IsChecked == true, _curve,
-        int.Parse(CoreOffsetBox.Text), int.Parse(MemOffsetBox.Text), float.Parse(PowerPctBox.Text));
+        (int)CoreSlider.Value, (int)MemSlider.Value, (float)PowerPctSlider.Value);
 
     void ApplyProfile(Profile p, bool toGpu)
     {
@@ -155,9 +176,10 @@ public partial class MainWindow : Window
         ClockBox.Text = p.Clocks;
         AutoFan.IsChecked = p.AutoFan;
         _curve = p.Curve;
-        CoreOffsetBox.Text = p.CoreOffsetMhz.ToString();
-        MemOffsetBox.Text = p.MemOffsetMhz.ToString();
-        PowerPctBox.Text = p.PowerPercent.ToString();
+        CoreSlider.Value = p.CoreOffsetMhz;
+        MemSlider.Value = p.MemOffsetMhz;
+        PowerPctSlider.Value = p.PowerPercent;
+        ShowCurve();
         if (toGpu && _nv.Available) StatusText.Text = _nv.Apply(p.CoreOffsetMhz, p.MemOffsetMhz, p.PowerPercent).Trim();
     }
 
@@ -172,6 +194,7 @@ public partial class MainWindow : Window
         var n = GameName(); if (n == "") return;
         var d = GameProfileStore.Load(); d[n] = CurrentProfile(); GameProfileStore.Save(d);
         StatusText.Text = $"Saved profile for {n}";
+        GameList.ItemsSource = d.Keys.ToList();
     }
 
     void RemoveGame(object s, RoutedEventArgs e)
@@ -179,6 +202,7 @@ public partial class MainWindow : Window
         var d = GameProfileStore.Load();
         StatusText.Text = d.Remove(GameName()) ? "Removed game profile" : "No profile with that name";
         GameProfileStore.Save(d);
+        GameList.ItemsSource = d.Keys.ToList();
     }
 
     void ResetEnergy(object s, RoutedEventArgs e) => _wh = 0;
@@ -198,8 +222,8 @@ public partial class MainWindow : Window
 
     void ApplyNvapi(object s, RoutedEventArgs e)
     {
-        int core = int.Parse(CoreOffsetBox.Text), mem = int.Parse(MemOffsetBox.Text);
-        float pct = float.Parse(PowerPctBox.Text);
+        int core = (int)CoreSlider.Value, mem = (int)MemSlider.Value;
+        float pct = (float)PowerPctSlider.Value;
         if (MessageBox.Show($"Apply core {core:+#;-#;0} MHz, memory {mem:+#;-#;0} MHz, power {pct}%?\nUnstable settings can crash the system.",
                 "NovaTune", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         MessageBox.Show(_nv.Apply(core, mem, pct));
@@ -207,7 +231,7 @@ public partial class MainWindow : Window
 
     void ResetNvapi(object s, RoutedEventArgs e)
     {
-        CoreOffsetBox.Text = "0"; MemOffsetBox.Text = "0"; PowerPctBox.Text = "100";
+        CoreSlider.Value = 0; MemSlider.Value = 0; PowerPctSlider.Value = 100;
         MessageBox.Show(_nv.Apply(0, 0, 100));
     }
 
