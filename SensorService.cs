@@ -1,0 +1,47 @@
+using LibreHardwareMonitor.Hardware;
+namespace NovaTune;
+
+public record Reading(string Hardware, string Name, string Type, float? Value);
+
+public sealed class SensorService : IDisposable
+{
+    readonly Computer _pc = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsStorageEnabled = true };
+    public SensorService() => _pc.Open();
+
+    IEnumerable<IHardware> All() =>
+        _pc.Hardware.SelectMany(h => new[] { h }.Concat(h.SubHardware));
+
+    IEnumerable<IHardware> Gpus() => All().Where(h =>
+        h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel);
+
+    public List<Reading> Poll()
+    {
+        var list = new List<Reading>();
+        foreach (var h in All())
+        {
+            h.Update();
+            list.AddRange(h.Sensors.Select(s => new Reading(h.Name, s.Name, s.SensorType.ToString(), s.Value)));
+        }
+        return list;
+    }
+
+    public float? GpuTemp() => Gpus().SelectMany(h => h.Sensors)
+        .FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name.Contains("Core"))?.Value;
+
+    public float? GpuValue(SensorType type, string? nameContains = null) => Gpus().SelectMany(h => h.Sensors)
+        .FirstOrDefault(s => s.SensorType == type && (nameContains is null || s.Name.Contains(nameContains)))?.Value;
+
+    public void SetFan(int pct)
+    {
+        foreach (var s in Gpus().SelectMany(h => h.Sensors).Where(s => s.SensorType == SensorType.Control))
+            s.Control?.SetSoftware(Math.Clamp(pct, 0, 100));
+    }
+
+    public void FanAuto()
+    {
+        foreach (var s in Gpus().SelectMany(h => h.Sensors).Where(s => s.SensorType == SensorType.Control))
+            s.Control?.SetDefault();
+    }
+
+    public void Dispose() => _pc.Close();
+}

@@ -1,0 +1,75 @@
+# NovaTune
+
+An open-source GPU/PC tuning and monitoring tool, built to go beyond MSI Afterburner.
+
+## 1. What MSI Afterburner does
+
+**Tuning**
+- Core clock and memory clock offsets
+- Core voltage control (where the card allows it)
+- Voltage/frequency curve editor (Ctrl+F)
+- Power limit and temperature limit (with priority between them)
+- OC Scanner: automatic overclock and stability scan (RTX 20 series and newer)
+- Fan control: manual, or a custom temperature-to-speed curve
+- Multi-GPU support, with optional synchronized settings
+
+**Monitoring**
+- Live graphs: GPU/CPU temperature, usage, clocks, voltages, fan RPM, VRAM, RAM, power, framerate, frametime
+- Logging of monitoring data to file
+- On-screen display (OSD) in games, through RivaTuner Statistics Server (RTSS)
+- Framerate cap and benchmark recording (min / avg / max, 1% lows)
+
+**Profiles & extras**
+- 5 profile slots, with hotkeys
+- Apply settings at Windows startup
+- Per-application profiles (through RTSS)
+- Screenshot and video capture
+- Skins / UI themes
+- Kombustor stress test (separate download)
+- Remote server for the Afterburner Android/iOS app
+
+## 2. What NovaTune has now (v0.1)
+
+| Feature | Status |
+|---|---|
+| CPU/GPU/RAM/storage sensors (temps, load, clocks, power, fans) | Working (LibreHardwareMonitor) |
+| Auto fan curve (interpolated, editable in code or JSON) | Working |
+| Manual fan control | In `SensorService.SetFan` (no UI slider yet) |
+| Power limit (NVIDIA) | Working (via `nvidia-smi -pl`) |
+| Clock lock min/max (NVIDIA) | Working (via `nvidia-smi -lgc`) |
+| Core and memory clock offsets (NVIDIA) | NVAPI, P-State 2.0 deltas on P0, clamped to driver limits |
+| Power target in % (NVIDIA) | NVAPI power policies, clamped to driver limits |
+| Show driver limits / current deltas | Working |
+| Live graphs (temperature, load, power, last 5 minutes) | Working |
+| Safety watchdog (fans 100% above one limit, overclock reset above another) | Working |
+| Per-game profiles (auto-apply when the game process runs, restore when it exits) | Working |
+| Energy counter and cost (kWh from logged GPU watts, price per kWh) | Working |
+| Phone dashboard (read-only web page on your network, port 8765) | Working |
+| CSV logging | Working |
+| Profile save/load (JSON) | Working (single slot) |
+| Fans returned to automatic on exit | Working |
+
+## 3. Roadmap: where NovaTune can beat Afterburner
+
+1. **V/F curve editor and voltage** (NVIDIA), and **AMD** support via ADLX. NvAPIWrapper does not expose the V/F curve; it needs private NVAPI calls
+2. **Safe auto-undervolt tuner**: step the voltage down, run a stability test, and roll back automatically on a crash or driver reset
+3. **Per-process GPU/VRAM usage**
+4. **OSD overlay**: transparent topmost window first, then RTSS shared-memory integration
+5. **Benchmark mode** with frametime stats and 1% lows
+6. **Alerts** beyond the watchdog (fan failure, notifications to the phone)
+7. Several profile slots with hotkeys, and apply-at-startup
+
+## Limits to know
+
+- Settings that change GPU voltage or clocks can crash the system or damage hardware. Use at your own risk and test in small steps.
+- Offsets and the power target use NVAPI functions marked private/undocumented by NvAPIWrapper. Some cards and drivers refuse them (the error text is shown). The driver's reported memory delta may be half the effective clock shown in Afterburner, so start with small values and read them back with *Show driver limits*.
+- The in-game OSD is hard: Afterburner uses RTSS to hook the graphics API. NovaTune should reuse RTSS rather than reinvent it.
+- The app must run as administrator (the manifest requests it).
+- The phone dashboard is read-only but unencrypted (HTTP). Anyone on your network with the URL (it contains a random token) can see it. Windows Firewall may ask you to allow the app. Use it on a trusted network only.
+- The watchdog and per-game profiles run only while NovaTune is open. If the app is closed or crashes, nothing protects the card.
+- Per-game profiles apply their overclock automatically when the game starts, so test each saved profile for stability first.
+
+## Build
+
+Push to GitHub: the Actions workflow builds `NovaTune.exe` (single file, win-x64) as an artifact.
+Locally: `dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
