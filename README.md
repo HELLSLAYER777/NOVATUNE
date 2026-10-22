@@ -71,5 +71,8 @@ An open-source GPU/PC tuning and monitoring tool, built to go beyond MSI Afterbu
 
 ## Build
 
-Push to GitHub: the Actions workflow builds `NovaTune.exe` (single file, win-x64) as an artifact.
-Locally: `dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
+Push to GitHub: the Actions workflow publishes a self-contained win-x64 folder as the `NovaTune-win-x64` artifact.
+Download it, extract the **whole folder** (the exe needs the DLLs next to it), and run `NovaTune.exe` (it asks for administrator rights).
+Locally: `dotnet publish -c Release -r win-x64 --self-contained -o out`
+
+If the app fails to start, an error box appears and the details are saved to `Documents\novatune-crash.log`.

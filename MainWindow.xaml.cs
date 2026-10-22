@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         NvInfo.Text = _nv.Available ? "NVAPI: " + _nv.GpuName : "NVAPI unavailable: " + _nv.Error;
+        if (_s.Error is not null) StatusText.Text = "Sensors unavailable: " + _s.Error;
         _t.Tick += (_, _) => Tick();
         _t.Start();
         Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); _s.FanAuto(); _s.Dispose(); _nv.Dispose(); };
@@ -37,6 +38,12 @@ public partial class MainWindow : Window
     static double D(string s, double def) => double.TryParse(s, out var v) ? v : def;
 
     void Tick()
+    {
+        try { TickCore(); }
+        catch (Exception ex) { StatusText.Text = "Update error: " + ex.Message; }
+    }
+
+    void TickCore()
     {
         _tick++;
         var r = _s.Poll();

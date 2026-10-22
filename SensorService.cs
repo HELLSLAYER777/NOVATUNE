@@ -6,7 +6,11 @@ public record Reading(string Hardware, string Name, string Type, float? Value);
 public sealed class SensorService : IDisposable
 {
     readonly Computer _pc = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsStorageEnabled = true };
-    public SensorService() => _pc.Open();
+    public string? Error { get; }
+    public SensorService()
+    {
+        try { _pc.Open(); } catch (Exception ex) { Error = ex.Message; }
+    }
 
     IEnumerable<IHardware> All() =>
         _pc.Hardware.SelectMany(h => new[] { h }.Concat(h.SubHardware));
@@ -19,7 +23,7 @@ public sealed class SensorService : IDisposable
         var list = new List<Reading>();
         foreach (var h in All())
         {
-            h.Update();
+            try { h.Update(); } catch { continue; }
             list.AddRange(h.Sensors.Select(s => new Reading(h.Name, s.Name, s.SensorType.ToString(), s.Value)));
         }
         return list;
