@@ -1,9 +1,8 @@
 using System.Runtime.InteropServices;
 namespace NovaTune;
 
-// Raw NVAPI voltage/frequency curve access. The buffer layouts, function IDs and the
-// info -> status -> control read sequence are taken from the Green Curve project
-// (MIT, github.com/aufkrawall/green-curve), which is validated on Pascal to Blackwell.
+// Raw NVAPI voltage/frequency curve access: info -> status -> control read sequence,
+// one point written per call, then a read-back to verify.
 public sealed class VfRaw
 {
     public delegate IntPtr FQuery(uint id);
@@ -104,7 +103,7 @@ public sealed class VfRaw
         return pts;
     }
 
-    // Writes one point at a time (one mask bit per call, like Green Curve), then reads back to verify.
+    // Writes one point at a time (one mask bit per call), then reads back to verify.
     public string Apply(List<VfPoint> pts, int minKHz, int maxKHz)
     {
         if (!ReadInfo(out var err)) return "Cannot prepare the curve write: " + err;

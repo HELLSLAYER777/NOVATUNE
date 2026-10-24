@@ -33,7 +33,7 @@ public sealed class NvapiTuner : IDisposable
     }
 
     // Offsets in MHz (as shown by the driver for the clock domain), power in %.
-    // NVML first (same path as Green Curve); NVAPI P-states only as a fallback.
+    // NVML first; NVAPI P-states only as a fallback.
     public string Apply(int coreMhz, int memMhz, float powerPercent)
     {
         if (!Nvml.Available) return ApplyViaWrapper(coreMhz, memMhz, powerPercent);
@@ -82,7 +82,7 @@ public sealed class NvapiTuner : IDisposable
         return log.ToString();
     }
 
-    // ---- V/F curve: raw NVAPI calls laid out like the Green Curve project (MIT) ----
+    // ---- V/F curve ----
     public List<VfPoint> ReadCurve() => _vf.Read();
 
     public string ApplyCurve(List<VfPoint> pts)
@@ -102,7 +102,7 @@ public sealed class NvapiTuner : IDisposable
         catch (Exception ex) { return "Undervolt failed: " + ex.Message; }
     }
 
-    // Hard clock pin through NVML (minimum = maximum), Green Curve's second lock state.
+    // Hard clock pin through NVML (minimum = maximum).
     public string PinClock(double mhz)
     {
         var e = Nvml.PinClock((uint)Math.Round(mhz));

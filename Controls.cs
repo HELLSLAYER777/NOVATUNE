@@ -38,7 +38,7 @@ public sealed class Gauge : FrameworkElement
         double f = Math.Clamp(Value / Math.Max(Max, 1), 0, 1);
         if (f > 0.003)
             dc.DrawGeometry(null, new Pen(Accent, th) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, Arc(c, r, 135, 270 * f));
-        var big = Ui.Text(this, $"{Value:0}", 34, Brushes.White, true);
+        var big = Ui.Text(this, Value >= 100 ? $"{Value:0}" : $"{Value:0.#}", 34, Brushes.White, true);
         dc.DrawText(big, new Point(c.X - big.Width / 2, c.Y - big.Height / 2 - 6));
         var lab = Ui.Text(this, Label, 11, Ui.Muted);
         dc.DrawText(lab, new Point(c.X - lab.Width / 2, c.Y + 22));
@@ -90,9 +90,14 @@ public sealed class AreaChart : FrameworkElement
         }
         var stroke = new SolidColorBrush(Stroke);
         dc.DrawText(Ui.Text(this, Title, 11, Ui.Muted, true), new Point(18, 12));
-        var big = Ui.Text(this, _d.Count > 0 ? $"{_d[^1]:0}" : "--", 26, Brushes.White, true);
+        var big = Ui.Text(this, _d.Count > 0 ? $"{_d[^1]:0.#}" : "--", 26, Brushes.White, true);
         dc.DrawText(big, new Point(18, 24));
         dc.DrawText(Ui.Text(this, Unit, 12, Ui.Muted), new Point(24 + big.Width, 38));
+        if (_d.Count > 1)
+        {
+            var st = Ui.Text(this, $"min {_d.Min():0.#}  ·  avg {_d.Average():0.#}  ·  max {_d.Max():0.#}", 10, Ui.Muted);
+            dc.DrawText(st, new Point(w - st.Width - 16, 16));
+        }
         if (_d.Count < 2) return;
 
         double step = w / (N - 1);

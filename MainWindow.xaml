@@ -18,8 +18,13 @@
           </StackPanel>
           <TextBlock x:Name="NvInfo" Style="{StaticResource Sub}" Margin="0,12,0,0"/>
         </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
+          <TextBlock Style="{StaticResource Sub}" Text="Hide to tray keeps profiles, the fan curve and the watchdog running in the background."/>
+          <Button Content="Hide to tray" Click="HideClick" ToolTip="Hide the window; NovaTune keeps running next to the clock."/>
+        </StackPanel>
         <StackPanel>
           <RadioButton x:Name="NavOverview" Style="{StaticResource Nav}" Content="Overview" Tag="PageOverview" Checked="Nav"/>
+          <RadioButton Style="{StaticResource Nav}" Content="Analytics" Tag="PageAnalytics" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Tuning" Tag="PageTuning" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="V/F Curve" Tag="PageCurve" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Cooling &amp; Safety" Tag="PageCooling" Checked="Nav"/>
@@ -39,54 +44,109 @@
         <Grid x:Name="PageOverview">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <DockPanel Margin="6,0,6,14">
-            <TextBlock x:Name="EnergyText" DockPanel.Dock="Right" Style="{StaticResource Sub}" VerticalAlignment="Bottom"/>
-            <TextBlock Text="Overview" Style="{StaticResource H1}"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
+              <Border Background="#1C2740" CornerRadius="9" Padding="12,7" Margin="0,0,10,0"
+                      ToolTip="What is holding your GPU back right now: its power limit, heat, or nothing.">
+                <TextBlock x:Name="LimiterText" Text="Limiter: --"/>
+              </Border>
+              <Button Content="Customize" Click="ToggleCustomize" Margin="0" Padding="14,7"
+                      ToolTip="Choose which gauges and graphs appear on this dashboard."/>
+            </StackPanel>
+            <StackPanel>
+              <TextBlock Text="Overview" Style="{StaticResource H1}"/>
+              <TextBlock Style="{StaticResource Sub}" Text="Your live GPU dashboard. Press Customize to choose the gauges and graphs you want to see."/>
+            </StackPanel>
           </DockPanel>
-          <UniformGrid Grid.Row="1" Columns="4">
-            <Border Style="{StaticResource CardStyle}"><local:Gauge x:Name="GTemp" Height="170" Max="100" Label="TEMP °C"/></Border>
-            <Border Style="{StaticResource CardStyle}"><local:Gauge x:Name="GLoad" Height="170" Max="100" Label="LOAD %" Accent="#34D399"/></Border>
-            <Border Style="{StaticResource CardStyle}"><local:Gauge x:Name="GPower" Height="170" Max="300" Label="POWER W" Accent="#4F8CFF"/></Border>
-            <Border Style="{StaticResource CardStyle}"><local:Gauge x:Name="GClock" Height="170" Max="2500" Label="CORE MHz" Accent="#A78BFA"/></Border>
-          </UniformGrid>
-          <UniformGrid Grid.Row="2" Columns="2">
-            <Border Style="{StaticResource CardStyle}" Padding="0"><local:AreaChart x:Name="ChartTemp" Title="GPU TEMPERATURE" Unit="°C" Max="100" Stroke="#FF8A3D"/></Border>
-            <Border Style="{StaticResource CardStyle}" Padding="0"><local:AreaChart x:Name="ChartLoad" Title="GPU LOAD" Unit="%" Max="100" Stroke="#34D399"/></Border>
-            <Border Style="{StaticResource CardStyle}" Padding="0"><local:AreaChart x:Name="ChartPower" Title="POWER DRAW" Unit="W" Stroke="#4F8CFF"/></Border>
-            <Border Style="{StaticResource CardStyle}" Padding="0"><local:AreaChart x:Name="ChartClock" Title="CORE CLOCK" Unit="MHz" Stroke="#A78BFA"/></Border>
-          </UniformGrid>
+          <Border x:Name="CustomizePanel" Grid.Row="1" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+            <StackPanel>
+              <TextBlock Text="Gauges" Style="{StaticResource H2}"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,6" Text="Round dials for a quick look at one value. Tick the ones you want."/>
+              <WrapPanel x:Name="GaugePicker"/>
+              <TextBlock Text="Graphs" Style="{StaticResource H2}" Margin="0,18,0,0"/>
+              <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,6" Text="Five minutes of history with the minimum, average and maximum. Efficiency, performance per watt and thermal headroom are calculated for you."/>
+              <WrapPanel x:Name="ChartPicker"/>
+            </StackPanel>
+          </Border>
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <WrapPanel x:Name="GaugeHost"/>
+              <UniformGrid x:Name="ChartHost" Columns="2"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+
+        <!-- Analytics -->
+        <Grid x:Name="PageAnalytics" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="400"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Grid.ColumnSpan="2" Margin="6,0,6,14">
+            <TextBlock Text="Analytics" Style="{StaticResource H1}"/>
+            <TextBlock Style="{StaticResource Sub}" Text="Statistics for this session, and plain advice on how to get more from your GPU."/>
+          </StackPanel>
+          <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="8">
+            <DataGrid x:Name="StatsGrid" AutoGenerateColumns="True" HorizontalScrollBarVisibility="Disabled"/>
+          </Border>
+          <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                  <TextBlock Text="Insights" Style="{StaticResource H2}"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="NovaTune watches what limits your GPU while it is busy and turns that into advice."/>
+                  <TextBlock x:Name="InsightText" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                  <TextBlock Text="Session" Style="{StaticResource H2}"/>
+                  <TextBlock x:Name="SessionText" Style="{StaticResource Sub}" Margin="0,6,0,0"/>
+                  <Button Content="Reset session" Click="ResetStats" ToolTip="Clears all statistics and starts counting again."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Clears the numbers and the insights and starts a fresh session."/>
+                  <Button Content="Export report (CSV)" Click="ExportStats" ToolTip="Saves this table to your Documents folder."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Saves the table as a spreadsheet file in your Documents folder."/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
         </Grid>
 
         <!-- Tuning -->
         <ScrollViewer x:Name="PageTuning" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
-            <TextBlock Text="Tuning" Style="{StaticResource H1}" Margin="6,0,6,14"/>
+            <StackPanel Margin="6,0,6,14">
+              <TextBlock Text="Tuning" Style="{StaticResource H1}"/>
+              <TextBlock Style="{StaticResource Sub}" Text="Change how fast your GPU runs and how much power it may use. Slider limits come from your driver, so you cannot go past what the card allows."/>
+            </StackPanel>
             <UniformGrid Columns="2">
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="NVIDIA overclock" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Applied through NVAPI. Slider ranges are the limits your driver reports, so you cannot go beyond them." Style="{StaticResource Sub}" Margin="0,4,0,8"/>
-                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=CoreSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Core clock offset" Style="{StaticResource Lbl}"/></DockPanel>
-                  <Slider x:Name="CoreSlider" Minimum="-500" Maximum="500" TickFrequency="5" IsSnapToTickEnabled="True"/>
-                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MemSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Memory clock offset" Style="{StaticResource Lbl}"/></DockPanel>
-                  <Slider x:Name="MemSlider" Minimum="-1000" Maximum="2000" TickFrequency="10" IsSnapToTickEnabled="True"/>
-                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=PowerPctSlider, StringFormat={}{0:0} %}"/><TextBlock Text="Power target" Style="{StaticResource Lbl}"/></DockPanel>
-                  <Slider x:Name="PowerPctSlider" Minimum="50" Maximum="150" Value="100" TickFrequency="1" IsSnapToTickEnabled="True"/>
-                  <Button Content="Apply overclock" Style="{StaticResource Primary}" Click="ApplyNvapi"/>
-                  <Button Content="Reset to stock" Click="ResetNvapi"/>
-                  <Button Content="Show driver limits" Click="ShowLimits"/>
+                  <TextBlock Text="Overclock" Style="{StaticResource H2}"/>
+                  <DockPanel Margin="0,8,0,0"><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=CoreSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Core clock offset" Style="{StaticResource Lbl}" Margin="0,4,0,4"/></DockPanel>
+                  <Slider x:Name="CoreSlider" Minimum="-500" Maximum="500" TickFrequency="5" IsSnapToTickEnabled="True" ToolTip="Core clock offset"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="Raises or lowers the graphics clock at every voltage. A small positive value can add speed; too much crashes games. Change it in small steps and test."/>
+                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MemSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Memory clock offset" Style="{StaticResource Lbl}" Margin="0,4,0,4"/></DockPanel>
+                  <Slider x:Name="MemSlider" Minimum="-1000" Maximum="2000" TickFrequency="10" IsSnapToTickEnabled="True" ToolTip="Memory clock offset"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="Raises or lowers the video memory speed. Too high causes glitches or crashes. The numbers match what other tuning tools show."/>
+                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=PowerPctSlider, StringFormat={}{0:0} %}"/><TextBlock Text="Power target" Style="{StaticResource Lbl}" Margin="0,4,0,4"/></DockPanel>
+                  <Slider x:Name="PowerPctSlider" Minimum="50" Maximum="150" Value="100" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="Power target"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="How much power the card may use, as a share of its default limit. More power allows higher clocks under load; less runs cooler and quieter."/>
+                  <Button Content="Apply" Style="{StaticResource Primary}" Click="ApplyNvapi" ToolTip="Sends these three values to the GPU."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Sends the three values to the GPU. They reset after a reboot unless you apply a saved profile at startup (Settings)."/>
+                  <Button Content="Reset to stock" Click="ResetNvapi" ToolTip="Offsets back to 0 and power target back to 100%."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Puts both clock offsets back to 0 and the power target back to 100%."/>
+                  <Button Content="Show driver limits" Click="ShowLimits" ToolTip="Shows the ranges your driver allows."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Lists the exact ranges your driver allows for each setting."/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="Advanced (nvidia-smi)" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Hard power limit in watts and clock locking." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <TextBlock Text="Power limit (W)" Style="{StaticResource Lbl}"/>
-                  <TextBox x:Name="PowerBox" Text="200"/>
-                  <Button Content="Apply power limit" Click="ApplyPower"/>
-                  <TextBlock Text="Lock clocks (min,max MHz)" Style="{StaticResource Lbl}"/>
-                  <TextBox x:Name="ClockBox" Text="210,1900"/>
-                  <Button Content="Lock clocks" Click="ApplyClocks"/>
-                  <Button Content="Reset clocks" Click="ResetClocks"/>
+                  <TextBlock Text="Quick profiles" Style="{StaticResource H2}"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="One click sets a safe power target and a matching fan curve. No overclock is applied, so these are safe to try."/>
+                  <Button Content="Eco" Tag="eco" Click="QuickProfile" ToolTip="Lower power and quiet fans."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="About 70% power and the Silent fan curve. Less heat and noise, ideal for light games and video."/>
+                  <Button Content="Balanced" Tag="balanced" Click="QuickProfile" ToolTip="Default power and balanced fans."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Default power and the Balanced fan curve. The everyday setting."/>
+                  <Button Content="Performance" Tag="perf" Click="QuickProfile" ToolTip="Highest power target and faster fans."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Highest allowed power target and the Performance fan curve. More speed in demanding games, with more heat and noise."/>
                 </StackPanel>
               </Border>
             </UniformGrid>
@@ -97,7 +157,7 @@
         <Grid x:Name="PageCooling" Visibility="Collapsed">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="350"/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <TextBlock Text="Cooling &amp; Safety" Style="{StaticResource H1}" Margin="6,0,6,14" Grid.ColumnSpan="2"/>
+          <StackPanel Margin="6,0,6,14" Grid.ColumnSpan="2"><TextBlock Text="Cooling &amp; Safety" Style="{StaticResource H1}"/><TextBlock Style="{StaticResource Sub}" Text="Control your fans with a custom curve and protect the card from overheating."/></StackPanel>
           <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0">
             <local:FanCurveEditor x:Name="FanEditor" MinHeight="340"/>
           </Border>
@@ -108,24 +168,27 @@
                   <TextBlock Text="Fan curve" Style="{StaticResource H2}"/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0"
                              Text="Drag points to shape the curve. Double-click empty space to add a point (up to 8). Right-click a point to remove it."/>
-                  <CheckBox x:Name="AutoFan" Content="Use this curve" Checked="FanToggle" Unchecked="FanToggle"/>
+                  <CheckBox x:Name="AutoFan" Content="Use this curve" Checked="FanToggle" Unchecked="FanToggle" ToolTip="Turns the custom fan curve on. When off, the graphics card controls its own fans."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Turns the custom fan curve on. When off, the graphics card controls its own fans."/>
                   <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=HystSlider, StringFormat={}{0:0} °C}"/><TextBlock Text="Hysteresis (slow ramp-down)" Style="{StaticResource Lbl}"/></DockPanel>
-                  <Slider x:Name="HystSlider" Minimum="0" Maximum="10" Value="2" TickFrequency="1" IsSnapToTickEnabled="True"/>
+                  <Slider x:Name="HystSlider" Minimum="0" Maximum="10" Value="2" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="Stops the fans from speeding up and slowing down all the time. Fans speed up at once, but only slow down after the GPU has cooled by this many degrees."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,0" Text="Stops the fans from speeding up and slowing down all the time. Fans speed up at once, but only slow down after the GPU has cooled by this many degrees."/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
                   <TextBlock Text="Presets" Style="{StaticResource H2}"/>
                   <WrapPanel Margin="0,10,0,0">
-                    <Button Content="Silent" Tag="Silent" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
-                    <Button Content="Balanced" Tag="Balanced" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
-                    <Button Content="Performance" Tag="Performance" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
-                    <Button Content="Aggressive" Tag="Aggressive" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
-                    <Button Content="Max" Tag="Max" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
+                    <Button Content="Silent" Tag="Silent" Click="PresetClick" Margin="0,0,8,8" Padding="12,7" ToolTip="Quiet: fans stay low until the GPU gets warm."/>
+                    <Button Content="Balanced" Tag="Balanced" Click="PresetClick" Margin="0,0,8,8" Padding="12,7" ToolTip="Everyday mix of low noise and cool temperatures."/>
+                    <Button Content="Performance" Tag="Performance" Click="PresetClick" Margin="0,0,8,8" Padding="12,7" ToolTip="Cooler GPU: fans ramp up earlier."/>
+                    <Button Content="Aggressive" Tag="Aggressive" Click="PresetClick" Margin="0,0,8,8" Padding="12,7" ToolTip="Maximum cooling at moderate temperatures. Loud."/>
+                    <Button Content="Max" Tag="Max" Click="PresetClick" Margin="0,0,8,8" Padding="12,7" ToolTip="Fans always at full speed."/>
                   </WrapPanel>
                   <TextBlock Text="Save the current curve as a preset" Style="{StaticResource Lbl}"/>
-                  <TextBox x:Name="PresetName"/>
-                  <Button Content="Save preset" Style="{StaticResource Primary}" Click="SavePreset"/>
+                  <TextBox x:Name="PresetName" ToolTip="Type a name here, then press Save preset to keep the current curve for later."/>
+                  <Button Content="Save preset" Style="{StaticResource Primary}" Click="SavePreset" ToolTip="Stores the curve you see now under the name above. It appears under Your presets."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Stores the curve you see now under the name above. It appears under Your presets."/>
                   <TextBlock Text="Your presets" Style="{StaticResource Lbl}" Margin="0,16,0,6"/>
                   <ItemsControl x:Name="PresetList">
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -142,11 +205,14 @@
                 <StackPanel>
                   <TextBlock Text="Safety watchdog" Style="{StaticResource H2}"/>
                   <TextBlock Text="Protects the card while NovaTune is running." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <CheckBox x:Name="WatchBox" Content="Enabled"/>
+                  <CheckBox x:Name="WatchBox" Content="Enabled" ToolTip="A safety net that runs while NovaTune is open (it can stay hidden in the tray)."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="A safety net that runs while NovaTune is open (it can stay hidden in the tray)."/>
                   <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=SoftSlider, StringFormat={}{0:0} °C}"/><TextBlock Text="Fans to 100% above" Style="{StaticResource Lbl}"/></DockPanel>
-                  <Slider x:Name="SoftSlider" Minimum="60" Maximum="95" Value="85" TickFrequency="1" IsSnapToTickEnabled="True"/>
+                  <Slider x:Name="SoftSlider" Minimum="60" Maximum="95" Value="85" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="If the GPU reaches this temperature, the fans go to 100% until it cools down."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,0" Text="If the GPU reaches this temperature, the fans go to 100% until it cools down."/>
                   <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=HardSlider, StringFormat={}{0:0} °C}"/><TextBlock Text="Reset overclock above" Style="{StaticResource Lbl}"/></DockPanel>
-                  <Slider x:Name="HardSlider" Minimum="70" Maximum="105" Value="92" TickFrequency="1" IsSnapToTickEnabled="True"/>
+                  <Slider x:Name="HardSlider" Minimum="70" Maximum="105" Value="92" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="If the GPU reaches this temperature, the overclock is removed and the card returns to stock settings to protect it."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,0" Text="If the GPU reaches this temperature, the overclock is removed and the card returns to stock settings to protect it."/>
                 </StackPanel>
               </Border>
             </StackPanel>
@@ -157,15 +223,15 @@
         <Grid x:Name="PageGames" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <DockPanel Margin="6,0,6,14">
-            <CheckBox x:Name="AutoGameBox" DockPanel.Dock="Right" Content="Auto-switch when a game runs" Margin="0"/>
-            <TextBlock Text="Game profiles" Style="{StaticResource H1}"/>
+            <CheckBox x:Name="AutoGameBox" DockPanel.Dock="Right" Content="Auto-switch when a game runs" Margin="0" ToolTip="When on, NovaTune applies a game's profile when it starts and restores your settings when it closes."/>
+            <StackPanel><TextBlock Text="Game profiles" Style="{StaticResource H1}"/><TextBlock Style="{StaticResource Sub}" Text="Save different settings for each game. NovaTune switches to them automatically when the game starts."/></StackPanel>
           </DockPanel>
           <Grid Grid.Row="1">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="400"/></Grid.ColumnDefinitions>
             <Border Style="{StaticResource CardStyle}">
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-                  <Button DockPanel.Dock="Right" Content="Refresh" Click="RefreshProcsClick" Margin="8,0,0,0" Padding="12,7"/>
+                  <Button DockPanel.Dock="Right" Content="Refresh" Click="RefreshProcsClick" Margin="8,0,0,0" Padding="12,7" ToolTip="Reloads the list of running programs."/>
                   <TextBox x:Name="ProcFilter" DockPanel.Dock="Right" Width="200" ToolTip="Filter programs" TextChanged="ProcFilterChanged"/>
                   <TextBlock Text="Running programs" Style="{StaticResource H2}" VerticalAlignment="Center"/>
                 </DockPanel>
@@ -180,12 +246,16 @@
                 <StackPanel>
                   <TextBlock Text="Profile for" Style="{StaticResource H2}"/>
                   <TextBox x:Name="GameBox" Margin="0,10,0,0" ToolTip="Process name without .exe"/>
-                  <CheckBox x:Name="GameOsdBox" Content="Show OSD in this game" IsChecked="True"/>
+                  <CheckBox x:Name="GameOsdBox" Content="Show OSD in this game" IsChecked="True" ToolTip="Show the on-screen display while this game runs. Needs RivaTuner (RTSS)."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Show the on-screen display while this game runs. Needs RivaTuner (RTSS)."/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,10,0,0"
                              Text="Saving stores the current Tuning sliders, fan curve setting, power target, and the quick undervolt values from the V/F Curve page."/>
-                  <Button Content="Save current settings for this game" Style="{StaticResource Primary}" Click="SaveGame"/>
-                  <Button Content="Apply this profile now" Click="ApplyGameNow"/>
-                  <Button Content="Remove profile" Click="RemoveGame"/>
+                  <Button Content="Save current settings for this game" Style="{StaticResource Primary}" Click="SaveGame" ToolTip="Stores your current Tuning sliders, fan curve and undervolt values for the program named above."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Stores your current Tuning sliders, fan curve and undervolt values for the program named above."/>
+                  <Button Content="Apply this profile now" Click="ApplyGameNow" ToolTip="Applies the saved profile for the program above right now, to test it."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Applies the saved profile for the program above right now, to test it."/>
+                  <Button Content="Remove profile" Click="RemoveGame" ToolTip="Deletes the saved profile for the program above."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Deletes the saved profile for the program above."/>
                   <TextBlock Text="Saved games" Style="{StaticResource H2}" Margin="0,20,0,8"/>
                   <DataGrid x:Name="SavedGrid" AutoGenerateColumns="True" SelectionMode="Single" Height="230"
                             HorizontalScrollBarVisibility="Disabled" SelectionChanged="SavedSelected"/>
@@ -199,7 +269,7 @@
         <Grid x:Name="PageCurve" Visibility="Collapsed">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="320"/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <TextBlock Text="V/F curve editor" Style="{StaticResource H1}" Margin="6,0,6,14" Grid.ColumnSpan="2"/>
+          <StackPanel Margin="6,0,6,14" Grid.ColumnSpan="2"><TextBlock Text="V/F curve editor" Style="{StaticResource H1}"/><TextBlock Style="{StaticResource Sub}" Text="Each point is a voltage and the speed the GPU runs at it. Lowering the speed at high voltages (undervolting) cuts heat and power for almost the same performance."/></StackPanel>
           <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0">
             <local:CurveEditor x:Name="Editor" MinHeight="320"/>
           </Border>
@@ -208,30 +278,38 @@
               <StackPanel>
                 <TextBlock Text="Selected point" Style="{StaticResource H2}"/>
                 <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Drag a point up or down. Dashed line = stock, blue = edited, green = live voltage."/>
-                <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True"/>
-                <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel"/>
-                <Button Content="Pin GPU clock at this point" Click="LockSel"/>
-                <Button Content="Release clock pin" Click="UnlockV"/>
+                <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True" ToolTip="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
+                <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel" ToolTip="Sets every point to the right of the selected one to the same speed. This is the standard undervolt: the GPU never uses more voltage than needed for that speed."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Sets every point to the right of the selected one to the same speed. This is the standard undervolt: the GPU never uses more voltage than needed for that speed."/>
+                <Button Content="Pin GPU clock at this point" Click="LockSel" ToolTip="Forces the GPU to stay at this exact clock speed until you release it. Useful for testing stability."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Forces the GPU to stay at this exact clock speed until you release it. Useful for testing stability."/>
+                <Button Content="Release clock pin" Click="UnlockV" ToolTip="Lets the GPU change its clock speed freely again."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Lets the GPU change its clock speed freely again."/>
 
                 <TextBlock Text="Quick undervolt" Style="{StaticResource H2}" Margin="0,22,0,0"/>
                 <TextBlock Text="Nothing above this voltage clocks higher than this frequency." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
                 <TextBlock Text="Voltage (mV)" Style="{StaticResource Lbl}"/>
-                <TextBox x:Name="UvMvBox" Text="0"/>
+                <TextBox x:Name="UvMvBox" Text="0" ToolTip="The voltage where the speed cap starts. Points at or above it are limited."/>
                 <TextBlock Text="Frequency (MHz)" Style="{StaticResource Lbl}"/>
-                <TextBox x:Name="UvMhzBox" Text="0"/>
-                <Button Content="Use selected point" Click="UseSelected"/>
-                <Button Content="Preview undervolt" Click="PreviewUv"/>
+                <TextBox x:Name="UvMhzBox" Text="0" ToolTip="The highest speed allowed from that voltage upward. Example: 900 mV and 1800 MHz."/>
+                <Button Content="Use selected point" Click="UseSelected" ToolTip="Fills both boxes from the point you selected on the chart."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Fills both boxes from the point you selected on the chart."/>
+                <Button Content="Preview undervolt" Click="PreviewUv" ToolTip="Shows the undervolt on the chart without changing the GPU yet."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Shows the undervolt on the chart without changing the GPU yet."/>
 
                 <TextBlock Text="Whole curve" Style="{StaticResource H2}" Margin="0,22,0,0"/>
                 <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=OffsetSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Offset all points" Style="{StaticResource Lbl}"/></DockPanel>
-                <Slider x:Name="OffsetSlider" Minimum="-150" Maximum="150" TickFrequency="15" IsSnapToTickEnabled="True"/>
-                <Button Content="Preview offset" Click="OffsetCurve"/>
-                <Button Content="Reset preview to stock" Click="ResetCurve"/>
+                <Slider x:Name="OffsetSlider" Minimum="-150" Maximum="150" TickFrequency="15" IsSnapToTickEnabled="True" ToolTip="Moves the whole curve up or down by the same amount. A quick way to test a global change."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,0" Text="Moves the whole curve up or down by the same amount. A quick way to test a global change."/>
+                <Button Content="Preview offset" Click="OffsetCurve" ToolTip="Shows the offset on the chart without changing the GPU yet."/>
+                <Button Content="Reset preview to stock" Click="ResetCurve" ToolTip="Puts the chart back to the stock curve (nothing is sent to the GPU)."/>
 
-                <Button Content="Apply curve to GPU" Style="{StaticResource Primary}" Click="ApplyCurveClick" Margin="0,22,0,0"/>
-                <Button Content="Reload from GPU" Click="ReloadCurve"/>
+                <Button Content="Apply curve to GPU" Style="{StaticResource Primary}" Click="ApplyCurveClick" Margin="0,22,0,0" ToolTip="Writes the curve you see to the GPU, then reads it back to check the driver accepted it. Resets after a reboot."/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Writes the curve you see to the GPU, then reads it back to check the driver accepted it. Resets after a reboot."/>
+                <Button Content="Reload from GPU" Click="ReloadCurve" ToolTip="Reads the real curve from the GPU again, discarding what you changed on the chart."/>
                 <TextBlock Style="{StaticResource Sub}" Margin="0,12,0,0"
-                           Text="Uses the same driver calls as the Green Curve project. After applying, NovaTune reads the curve back and tells you if the driver ignored it. Run NovaTune as administrator."/>
+                           Text="After applying, NovaTune reads the curve back and tells you if the driver ignored it. Run NovaTune as administrator."/>
               </StackPanel>
             </Border>
           </ScrollViewer>
@@ -240,25 +318,28 @@
         <!-- OSD -->
         <ScrollViewer x:Name="PageOsd" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
-            <TextBlock Text="On-screen display" Style="{StaticResource H1}" Margin="6,0,6,14"/>
+            <StackPanel Margin="6,0,6,14"><TextBlock Text="On-screen display" Style="{StaticResource H1}"/><TextBlock Style="{StaticResource Sub}" Text="Show live stats (FPS, temperature, load and more) on top of your game through RivaTuner Statistics Server."/></StackPanel>
             <UniformGrid Columns="2">
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
                   <TextBlock Text="RivaTuner (RTSS)" Style="{StaticResource H2}"/>
                   <TextBlock x:Name="OsdStatus" Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <CheckBox x:Name="OsdEnable" Content="Show OSD in games"/>
-                  <CheckBox x:Name="OsdGameOnly" Content="Only while a game is detected" IsChecked="True"/>
-                  <CheckBox x:Name="OsdSingle" Content="Single line"/>
+                  <CheckBox x:Name="OsdEnable" Content="Show OSD in games" ToolTip="Turns the on-screen display on. Without it nothing is drawn over your games."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Turns the on-screen display on. Without it nothing is drawn over your games."/>
+                  <CheckBox x:Name="OsdGameOnly" Content="Only while a game is detected" IsChecked="True" ToolTip="Only show the display while RivaTuner detects a game."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Only show the display while RivaTuner detects a game."/>
+                  <CheckBox x:Name="OsdSingle" Content="Single line" ToolTip="Put all values on one line instead of one per line."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Put all values on one line instead of one per line."/>
                   <TextBlock Text="Items" Style="{StaticResource Lbl}" Margin="0,18,0,0"/>
-                  <CheckBox x:Name="OsdFps" Content="FPS" IsChecked="True"/>
-                  <CheckBox x:Name="OsdFrame" Content="Frame time"/>
-                  <CheckBox x:Name="OsdTemp" Content="GPU temperature" IsChecked="True"/>
-                  <CheckBox x:Name="OsdLoad" Content="GPU load" IsChecked="True"/>
-                  <CheckBox x:Name="OsdPower" Content="GPU power"/>
-                  <CheckBox x:Name="OsdClock" Content="GPU clock"/>
-                  <CheckBox x:Name="OsdVram" Content="VRAM used"/>
-                  <CheckBox x:Name="OsdCpuLoad" Content="CPU load"/>
-                  <CheckBox x:Name="OsdCpuTemp" Content="CPU temperature"/>
+                  <CheckBox x:Name="OsdFps" Content="FPS" IsChecked="True" ToolTip="Frames per second."/>
+                  <CheckBox x:Name="OsdFrame" Content="Frame time" ToolTip="Time to draw each frame. Spikes mean stutter."/>
+                  <CheckBox x:Name="OsdTemp" Content="GPU temperature" IsChecked="True" ToolTip="GPU temperature."/>
+                  <CheckBox x:Name="OsdLoad" Content="GPU load" IsChecked="True" ToolTip="How busy the GPU is."/>
+                  <CheckBox x:Name="OsdPower" Content="GPU power" ToolTip="GPU power draw in watts."/>
+                  <CheckBox x:Name="OsdClock" Content="GPU clock" ToolTip="GPU core clock speed."/>
+                  <CheckBox x:Name="OsdVram" Content="VRAM used" ToolTip="Video memory in use."/>
+                  <CheckBox x:Name="OsdCpuLoad" Content="CPU load" ToolTip="How busy the processor is."/>
+                  <CheckBox x:Name="OsdCpuTemp" Content="CPU temperature" ToolTip="Processor temperature."/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
@@ -279,7 +360,7 @@
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <DockPanel Margin="6,0,6,14">
             <TextBox x:Name="FilterBox" DockPanel.Dock="Right" Width="260" ToolTip="Filter sensors"/>
-            <TextBlock Text="Sensors" Style="{StaticResource H1}"/>
+            <StackPanel><TextBlock Text="Sensors" Style="{StaticResource H1}"/><TextBlock Style="{StaticResource Sub}" Text="Every sensor your hardware reports, updated each second. Use the filter to find one."/></StackPanel>
           </DockPanel>
           <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="8">
             <DataGrid x:Name="SensorGrid" AutoGenerateColumns="True" HorizontalScrollBarVisibility="Disabled"/>
@@ -289,31 +370,35 @@
         <!-- Settings -->
         <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
-            <TextBlock Text="Settings" Style="{StaticResource H1}" Margin="6,0,6,14"/>
+            <StackPanel Margin="6,0,6,14">
+              <TextBlock Text="Settings" Style="{StaticResource H1}"/>
+              <TextBlock Style="{StaticResource Sub}" Text="How NovaTune behaves. Every option has a short explanation underneath."/>
+            </StackPanel>
             <UniformGrid Columns="2">
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="Energy and logging" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Price per kWh" Style="{StaticResource Lbl}"/>
-                  <TextBox x:Name="PriceBox" Text="0.10"/>
-                  <Button Content="Reset energy counter" Click="ResetEnergy"/>
-                  <CheckBox x:Name="LogBox" Content="Log sensors to CSV (Documents)" Margin="0,16,0,0"/>
+                  <TextBlock Text="Background and startup" Style="{StaticResource H2}"/>
+                  <CheckBox x:Name="OptTray" Content="Minimize to tray" Checked="SettingToggle" Unchecked="SettingToggle" ToolTip="Hide the window in the tray when minimized."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Minimizing hides NovaTune next to the clock instead of the taskbar. It keeps running, so your fan curve, watchdog and game profiles stay active."/>
+                  <CheckBox x:Name="OptCloseTray" Content="Close button hides to tray" Checked="SettingToggle" Unchecked="SettingToggle" ToolTip="The X button hides instead of quitting."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="The X button hides NovaTune instead of quitting. To quit, use Exit in the tray icon menu."/>
+                  <CheckBox x:Name="OptStartMin" Content="Start minimized" Checked="SettingToggle" Unchecked="SettingToggle" ToolTip="Open hidden in the tray."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="NovaTune opens hidden in the tray instead of showing its window."/>
+                  <CheckBox x:Name="OptAutostart" Content="Start with Windows" Checked="SettingToggle" Unchecked="SettingToggle" ToolTip="Launch at sign-in without a prompt."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Starts NovaTune when you sign in to Windows, with administrator rights and without a prompt."/>
+                  <CheckBox x:Name="OptApplyStart" Content="Apply my saved profile at startup" Checked="SettingToggle" Unchecked="SettingToggle" ToolTip="Re-apply your tuning every time NovaTune starts."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Applies the profile you saved with Save profile every time NovaTune starts, because tuning resets after a reboot. A crash guard skips it, and turns it off, if the last automatic apply did not finish."/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="Phone dashboard" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Read-only page on your network (port 8765). Anyone with the link can view it." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <CheckBox x:Name="DashBox" Content="Enable" Checked="DashToggle" Unchecked="DashToggle"/>
-                  <TextBox x:Name="DashUrl" IsReadOnly="True" TextWrapping="Wrap" Margin="0,12,0,0"/>
-                </StackPanel>
-              </Border>
-              <Border Style="{StaticResource CardStyle}">
-                <StackPanel>
-                  <TextBlock Text="Profile" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Save or load your tuning, fan and power settings." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <Button Content="Save profile" Style="{StaticResource Primary}" Click="SaveProfile"/>
-                  <Button Content="Load profile" Click="LoadProfile"/>
+                  <TextBlock Text="Profile and logging" Style="{StaticResource H2}"/>
+                  <Button Content="Save profile" Style="{StaticResource Primary}" Click="SaveProfile" ToolTip="Stores your current tuning, fan curve and undervolt."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Stores your current sliders, fan curve and quick undervolt values as your main profile."/>
+                  <Button Content="Load profile" Click="LoadProfile" ToolTip="Brings your saved profile back into the controls."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Puts your saved profile back into the sliders. Press Apply on the Tuning page to send it to the GPU."/>
+                  <CheckBox x:Name="LogBox" Content="Log sensors to a CSV file" Margin="0,18,0,0" ToolTip="Record every sensor each second."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Writes every sensor value, once per second, to a CSV file in your Documents folder. Useful for tracking down problems later."/>
                 </StackPanel>
               </Border>
             </UniformGrid>

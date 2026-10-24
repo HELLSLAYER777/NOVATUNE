@@ -39,6 +39,9 @@ public sealed class SensorService : IDisposable
         .Where(h => h.HardwareType == HardwareType.Cpu).SelectMany(h => h.Sensors)
         .FirstOrDefault(s => s.SensorType == type && (nameContains is null || s.Name.Contains(nameContains)))?.Value;
 
+    public float? MemValue() => All().Where(h => h.HardwareType == HardwareType.Memory).SelectMany(h => h.Sensors)
+        .FirstOrDefault(x => x.SensorType == SensorType.Load && x.Name == "Memory")?.Value;
+
     public void SetFan(int pct)
     {
         foreach (var s in Gpus().SelectMany(h => h.Sensors).Where(s => s.SensorType == SensorType.Control))

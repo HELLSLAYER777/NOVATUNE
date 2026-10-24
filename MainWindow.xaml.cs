@@ -16,15 +16,11 @@ public partial class MainWindow : Window
     static readonly Brush Green = B("#34D399"), Amber = B("#FBBF24"), Red = B("#F87171");
     readonly SensorService _s = new();
     readonly NvapiTuner _nv = new();
-    readonly Dashboard _dash = new();
     readonly DispatcherTimer _t = new() { Interval = TimeSpan.FromSeconds(1) };
-    double _peakP, _peakC;
     List<FanPoint> _curve = FanCurve.Default.ToList();
     int _fanLast = -1;
     double _fanRef;
     StreamWriter? _log;
-    double _wh;
-    DateTime _last = DateTime.Now;
     int _tick;
     bool _tripped, _hardDone;
     string? _game;
@@ -45,11 +41,12 @@ public partial class MainWindow : Window
         ApplyDriverLimits();
         Editor.Changed += CurveChanged;
         Editor.ShiftProvider = () => ShiftBox.IsChecked == true;
+        InitFeatures();
         NavOverview.IsChecked = true;
         if (_s.Error is not null) StatusText.Text = "Sensors unavailable: " + _s.Error;
         _t.Tick += (_, _) => Tick();
         _t.Start();
-        Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); FanDefault(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
+        Closed += (_, _) => { _log?.Dispose(); FanDefault(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -64,8 +61,12 @@ public partial class MainWindow : Window
     void Nav(object s, RoutedEventArgs e)
     {
         var tag = (string)((RadioButton)s).Tag;
-        foreach (var p in new FrameworkElement[] { PageOverview, PageTuning, PageCurve, PageCooling, PageGames, PageOsd, PageSensors, PageSettings })
-            p.Visibility = p.Name == tag ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var p in new FrameworkElement[] { PageOverview, PageAnalytics, PageTuning, PageCurve, PageCooling, PageGames, PageOsd, PageSensors, PageSettings })
+        {
+            bool on = p.Name == tag;
+            p.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (on) p.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+        }
         if (tag == "PageGames") { RefreshProcs(); RefreshSaved(); }
         if (tag == "PageCurve") LoadCurve();
         if (tag == "PageCooling") RefreshPresets();
@@ -81,8 +82,6 @@ public partial class MainWindow : Window
         if (l.PowerMin is double a && l.PowerMax is double b) SetRange(PowerPctSlider, a, b);
         StatusText.Text = $"Slider limits from the driver: core {l.CoreMin:+0;-0;0} to {l.CoreMax:+0;-0;0} MHz, memory {l.MemMin:+0;-0;0} to {l.MemMax:+0;-0;0} MHz"
             + (l.PowerMin is double p0 && l.PowerMax is double p1 ? $", power {p0:0} to {p1:0} %." : ".");
-        if (Tuner.PowerRange() is (double lo, double hi))
-            PowerBox.ToolTip = $"Allowed by the driver: {lo:0} to {hi:0} W";
     }
 
     static void SetRange(Slider s, double min, double max)
@@ -102,57 +101,6 @@ public partial class MainWindow : Window
     {
         try { TickCore(); }
         catch (Exception ex) { StatusText.Text = "Update error: " + ex.Message; }
-    }
-
-    void TickCore()
-    {
-        _tick++;
-        var r = _s.Poll();
-        if (PageSensors.Visibility == Visibility.Visible)
-        {
-            var q = FilterBox.Text.Trim();
-            SensorGrid.ItemsSource = q == "" ? r : r.Where(x =>
-                x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Hardware.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-        }
-        var temp = _s.GpuTemp();
-        var load = _s.GpuValue(SensorType.Load, "Core");
-        var power = _s.GpuValue(SensorType.Power);
-        var clock = _s.GpuValue(SensorType.Clock, "Core");
-        float tv = temp ?? 0, lv = load ?? 0, pv = power ?? 0, cv = clock ?? 0;
-        GTemp.Value = tv; GTemp.Accent = tv < 70 ? Green : tv < 82 ? Amber : Red;
-        GLoad.Value = lv; GPower.Value = pv; GClock.Value = cv;
-        _peakP = Math.Max(_peakP, pv); _peakC = Math.Max(_peakC, cv);
-        GPower.Max = Math.Max(100, Math.Ceiling(_peakP / 50) * 50);
-        GClock.Max = Math.Max(2000, Math.Ceiling(_peakC / 500) * 500);
-        ChartTemp.Push(tv); ChartLoad.Push(lv); ChartPower.Push(pv); ChartClock.Push(cv);
-        if (PageCurve.Visibility == Visibility.Visible) { Editor.LiveMv = _nv.CurrentMv(); Editor.Refresh(); }
-        if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); }
-        UpdateOsd(temp, load, power, clock);
-
-        // Energy and cost
-        var now = DateTime.Now; var dt = (now - _last).TotalSeconds; _last = now;
-        if (power is float pw) _wh += pw * dt / 3600.0;
-        var kwh = _wh / 1000.0;
-        EnergyText.Text = $"Energy since reset: {kwh:0.000} kWh · cost {kwh * D(PriceBox.Text, 0.10):0.00}";
-
-        try { Watchdog(temp); if (_tick % 3 == 0) GameWatch(); }
-        catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
-
-        if (!_tripped && AutoFan.IsChecked == true && temp is float t)
-            RunFan(t);
-
-        _dash.Latest = new Snapshot(R(temp), R(load), R(power), R(clock), Math.Round(kwh, 4), _tripped, _game);
-
-        if (LogBox.IsChecked == true)
-        {
-            _log ??= new StreamWriter(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                $"novatune-{DateTime.Now:yyyyMMdd-HHmmss}.csv"));
-            foreach (var x in r)
-                _log.WriteLine($"{DateTime.Now:O},{x.Hardware},{x.Name},{x.Type},{x.Value}");
-            _log.Flush();
-        }
-        else { _log?.Dispose(); _log = null; }
     }
 
     // Safety watchdog: fans to 100% above the soft limit, overclock reset above the hard limit.
@@ -207,14 +155,12 @@ public partial class MainWindow : Window
         _game = hit;
     }
 
-    Profile CurrentProfile() => new(int.Parse(PowerBox.Text), ClockBox.Text, AutoFan.IsChecked == true, _curve,
+    Profile CurrentProfile() => new(0, "", AutoFan.IsChecked == true, _curve,
         (int)CoreSlider.Value, (int)MemSlider.Value, (float)PowerPctSlider.Value,
         I(UvMvBox.Text), I(UvMhzBox.Text), GameOsdBox.IsChecked == true);
 
     void ApplyProfile(Profile p, bool toGpu)
     {
-        PowerBox.Text = p.PowerLimitW.ToString();
-        ClockBox.Text = p.Clocks;
         AutoFan.IsChecked = p.AutoFan;
         _curve = p.Curve;
         CoreSlider.Value = p.CoreOffsetMhz;
@@ -359,6 +305,7 @@ public partial class MainWindow : Window
         {
             if (!_osd.Connected && _tick % 3 == 0) _osd.Open();
             var app = _osd.Connected ? _osd.Apps().OrderByDescending(a => a.Fps).FirstOrDefault() : null;
+            _app = app;
             OsdStatus.Text = !_osd.Connected ? "RTSS not detected. Start RivaTuner Statistics Server."
                 : app is null ? "RTSS connected. No game detected." : $"RTSS connected · {app.Name} · {app.Fps:0} FPS";
             if (OsdEnable.IsChecked != true || !_osdAllowed || (OsdGameOnly.IsChecked == true && app is null))
@@ -381,7 +328,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { OsdStatus.Text = "OSD error: " + ex.Message; }
     }
 
-    // ---- Fan control: NVML first (same as Green Curve), LibreHardwareMonitor as fallback ----
+    // ---- Fan control: NVML first, LibreHardwareMonitor as fallback ----
     void SetFanPct(int pct) { if (!_nv.Nvml.SetFan(pct)) _s.SetFan(pct); }
     void FanDefault() { _nv.Nvml.FanAuto(); _s.FanAuto(); _fanLast = -1; }
 
@@ -428,21 +375,6 @@ public partial class MainWindow : Window
     {
         var d = FanPresetStore.Load(); d.Remove((string)((Button)s).Tag); FanPresetStore.Save(d); RefreshPresets();
     }
-
-    void ResetEnergy(object s, RoutedEventArgs e) => _wh = 0;
-
-    void DashToggle(object s, RoutedEventArgs e)
-    {
-        if (DashBox.IsChecked == true) DashUrl.Text = _dash.Start();
-        else { _dash.Stop(); DashUrl.Text = ""; }
-    }
-
-    void ApplyPower(object s, RoutedEventArgs e) =>
-        MessageBox.Show(Tuner.SetPowerLimit(int.Parse(PowerBox.Text)));
-    void ApplyClocks(object s, RoutedEventArgs e) =>
-        MessageBox.Show(Tuner.LockClocks(ClockBox.Text));
-    void ResetClocks(object s, RoutedEventArgs e) =>
-        MessageBox.Show(Tuner.ResetClocks());
 
     void ApplyNvapi(object s, RoutedEventArgs e)
     {

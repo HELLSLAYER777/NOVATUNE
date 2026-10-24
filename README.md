@@ -2,87 +2,50 @@
 
 # NovaTune
 
-An open-source GPU/PC tuning and monitoring tool, built to go beyond MSI Afterburner.
+An open-source GPU tuning, cooling and monitoring tool for NVIDIA cards, built to go beyond MSI Afterburner.
 
 ## 1. What MSI Afterburner does
 
-**Tuning**
-- Core clock and memory clock offsets
-- Core voltage control (where the card allows it)
-- Voltage/frequency curve editor (Ctrl+F)
-- Power limit and temperature limit (with priority between them)
-- OC Scanner: automatic overclock and stability scan (RTX 20 series and newer)
-- Fan control: manual, or a custom temperature-to-speed curve
-- Multi-GPU support, with optional synchronized settings
+**Tuning:** core and memory clock offsets, core voltage (where allowed), a voltage/frequency curve editor, power and temperature limits, the OC Scanner (RTX 20 series and newer), manual or curve-based fan control, multi-GPU support.
 
-**Monitoring**
-- Live graphs: GPU/CPU temperature, usage, clocks, voltages, fan RPM, VRAM, RAM, power, framerate, frametime
-- Logging of monitoring data to file
-- On-screen display (OSD) in games, through RivaTuner Statistics Server (RTSS)
-- Framerate cap and benchmark recording (min / avg / max, 1% lows)
+**Monitoring:** live graphs (temperature, usage, clocks, voltage, fans, VRAM, power, framerate, frame time), logging to file, an in-game on-screen display through RivaTuner Statistics Server (RTSS), benchmark recording.
 
-**Profiles & extras**
-- 5 profile slots, with hotkeys
-- Apply settings at Windows startup
-- Per-application profiles (through RTSS)
-- Screenshot and video capture
-- Skins / UI themes
-- Kombustor stress test (separate download)
-- Remote server for the Afterburner Android/iOS app
+**Profiles and extras:** 5 profile slots with hotkeys, apply at startup, per-application profiles, screenshot and video capture, skins, a remote server for the phone app.
 
-## 2. What NovaTune has now
+## 2. What NovaTune does
 
-The interface has eight pages: **Overview** (four live gauges and four 5-minute charts), **Tuning**, **V/F Curve**, **Cooling & Safety**, **Games**, **OSD**, **Sensors** (searchable) and **Settings**. Gauges and charts are drawn in code, so there is no charting dependency.
-
-
-| Feature | Status |
+| Area | Features |
 |---|---|
-| CPU/GPU/RAM/storage sensors (temps, load, clocks, power, fans) | Working (LibreHardwareMonitor) |
-| Fan curve editor: drag points, add/remove (up to 8), hysteresis, built-in presets (Silent, Balanced, Performance, Aggressive, Max) and your own saved presets | Working |
-| Manual fan control | In `SensorService.SetFan` (no UI slider yet) |
-| Power limit (NVIDIA) | Working (via `nvidia-smi -pl`) |
-| Clock lock min/max (NVIDIA) | Working (via `nvidia-smi -lgc`) |
-| Core and memory clock offsets (NVIDIA) | NVAPI, P-State 2.0 deltas on P0, clamped to driver limits |
-| Power target in % (NVIDIA) | NVAPI power policies, clamped to driver limits |
-| Show driver limits / current deltas | Working |
-| Live graphs (temperature, load, power, last 5 minutes) | Working |
-| Safety watchdog (fans 100% above one limit, overclock reset above another) | Working |
-| Per-game profiles with a process picker (running programs, RTSS-hooked games marked), saved-games table, per-game OSD on/off and per-game undervolt | Working |
-| V/F curve editor (drag points, flatten above a voltage, quick undervolt, offset all, voltage lock, live voltage marker) | Experimental, see limits |
-| RTSS on-screen display (FPS, frame time, GPU temp/load/power/clock, VRAM, CPU load/temp), single-line or multi-line | Working if RTSS is running |
-| Energy counter and cost (kWh from logged GPU watts, price per kWh) | Working |
-| Phone dashboard (read-only web page on your network, port 8765) | Working |
-| CSV logging | Working |
-| Profile save/load (JSON) | Working (single slot) |
-| Fans returned to automatic on exit | Working |
+| **Overview** | A dashboard you build yourself: 16 values available as round gauges and as 5-minute graphs (GPU temperature, load, power, core and memory clock, VRAM, fan, voltage; CPU load and temperature; RAM; FPS and frame time from RTSS) plus three calculated analytics: **efficiency (MHz per watt)**, **performance per watt** and **thermal headroom**. Each graph shows its minimum, average and maximum. A live **limiter** badge tells you whether the power limit, heat or nothing is holding the GPU back. |
+| **Analytics** | Session statistics table (now, min, average, max for every value), CSV report export, and plain-language **insights** ("the power limit held the GPU back for 40% of the time, raise the power target or undervolt"). |
+| **Tuning** | Core offset, memory offset and power target sliders limited to exactly what your driver allows. **Quick profiles** (Eco, Balanced, Performance) set a safe power target and fan curve in one click. |
+| **V/F Curve** | Draggable voltage/frequency curve, flatten-above-a-point undervolt, quick undervolt by voltage and MHz, whole-curve offset, clock pin, live voltage marker, read-back check after applying. |
+| **Cooling & Safety** | Fan curve editor (drag points, double-click to add up to 8, right-click to remove), hysteresis, built-in presets (Silent, Balanced, Performance, Aggressive, Max) and your own saved presets. **Safety watchdog:** forces fans to 100% above one temperature and removes the overclock above another. |
+| **Games** | Running-program picker (RTSS-hooked games marked), per-game profiles with tuning, fan curve, undervolt and OSD on/off; auto-switch when a game starts and restore when it closes. |
+| **OSD** | On-screen display through RTSS: FPS, frame time, GPU temperature/load/power/clock, VRAM, CPU load and temperature, on one line or several. |
+| **Sensors** | Searchable table of every sensor. |
+| **Settings** | **Minimize to tray**, close-to-tray, start minimized, **start with Windows** (administrator, no prompt), **apply my saved profile at startup** with a crash guard, CSV logging, save/load profile. |
 
-## 3. Roadmap: where NovaTune can beat Afterburner
+Every slider, switch and button has a short explanation underneath it and a tooltip.
 
-1. **AMD** support via ADLX
-2. **Safe auto-undervolt tuner**: step the voltage down, run a stability test, and roll back automatically on a crash or driver reset
-3. **Per-process GPU/VRAM usage**
-4. **OSD styling** (colours, size, position tags) and 1% / 0.1% lows from RTSS
-5. **Benchmark mode** with frametime stats and 1% lows
-6. **Alerts** beyond the watchdog (fan failure, notifications to the phone)
-7. Several profile slots with hotkeys, and apply-at-startup
+## 3. Roadmap
+
+1. AMD support
+2. OSD styling (colours, size, position) and 1% / 0.1% lows
+3. Several profile slots with hotkeys
+4. Guided, stability-tested undervolt search
 
 ## Limits to know
 
-- **V/F curve:** uses private NVAPI calls laid out like the Green Curve project (credit in `THIRD-PARTY-NOTICES.md`), which is validated on Pascal to Blackwell. NovaTune's port of that sequence has not been run on real hardware by its author. After every apply it reads the curve back and reports how many points really changed. Clock offsets, power, fans and the clock pin go through NVML.
-- **RTSS OSD:** NovaTune writes into RTSS's shared memory, so RivaTuner Statistics Server must be running and hooked into the game. The OSD text is plain; RTSS styling tags are not used yet. FPS is read from RTSS's per-app counters and is best-effort.
-
-- Settings that change GPU voltage or clocks can crash the system or damage hardware. Use at your own risk and test in small steps.
-- Offsets and the power target use NVAPI functions marked private/undocumented by NvAPIWrapper. Some cards and drivers refuse them (the error text is shown). The driver's reported memory delta may be half the effective clock shown in Afterburner, so start with small values and read them back with *Show driver limits*.
-- The in-game OSD is hard: Afterburner uses RTSS to hook the graphics API. NovaTune should reuse RTSS rather than reinvent it.
+- Changing GPU clocks, power or voltage can crash the system or damage hardware. Use at your own risk and change things in small steps.
+- The V/F curve uses private driver calls. After every apply NovaTune reads the curve back and reports how many points the driver really accepted. NovaTune has not been verified on every GPU generation.
+- The OSD writes into RTSS, so RivaTuner Statistics Server must be running and hooked into the game. FPS comes from RTSS counters and is best-effort.
+- The watchdog, game switching and fan curve only run while NovaTune is open. Hiding it to the tray keeps them running; closing it for real does not.
 - The app must run as administrator (the manifest requests it).
-- The phone dashboard is read-only but unencrypted (HTTP). Anyone on your network with the URL (it contains a random token) can see it. Windows Firewall may ask you to allow the app. Use it on a trusted network only.
-- The watchdog and per-game profiles run only while NovaTune is open. If the app is closed or crashes, nothing protects the card.
-- Per-game profiles apply their overclock automatically when the game starts, so test each saved profile for stability first.
 
 ## Build
 
-Push to GitHub: the Actions workflow publishes a self-contained win-x64 folder as the `NovaTune-win-x64` artifact.
-Download it, extract the **whole folder** (the exe needs the DLLs next to it), and run `NovaTune.exe` (it asks for administrator rights).
+Push to GitHub: the Actions workflow publishes a self-contained win-x64 folder as the `NovaTune-win-x64` artifact. Download it, extract the **whole folder**, and run `NovaTune.exe`.
 Locally: `dotnet publish -c Release -r win-x64 --self-contained -o out`
 
 If the app fails to start, an error box appears and the details are saved to `Documents\novatune-crash.log`.

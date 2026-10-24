@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 namespace NovaTune;
 
 // NVML (nvml.dll from the NVIDIA driver): VF offsets, power limit, fans, clock pin.
-// Same entry points and units as the Green Curve project (MIT, github.com/aufkrawall/green-curve).
 public sealed class NvmlApi : IDisposable
 {
     public delegate int FInit();
@@ -17,10 +16,12 @@ public sealed class NvmlApi : IDisposable
     public delegate int FDevFan(IntPtr dev, uint fan);
     public delegate int FLock(IntPtr dev, uint min, uint max);
     public delegate int FDev(IntPtr dev);
+    public delegate int FU64(IntPtr dev, out ulong v);
 
     IntPtr _lib, _dev;
     FRange? _gpcRange, _memRange; FSetInt? _setGpc, _setMem;
     FU2? _powerConstraints, _fanMinMax, _lockedNone; FU1? _powerDefault, _numFans; FSetU? _setPower;
+    FU64? _throttle;
     FFan? _setFan, _policy; FDevFan? _defFan; FLock? _lock; FDev? _unlock;
     bool _fanManual;
 
@@ -50,6 +51,7 @@ public sealed class NvmlApi : IDisposable
             _numFans = Fn<FU1>("nvmlDeviceGetNumFans"); _fanMinMax = Fn<FU2>("nvmlDeviceGetMinMaxFanSpeed");
             _setFan = Fn<FFan>("nvmlDeviceSetFanSpeed_v2"); _policy = Fn<FFan>("nvmlDeviceSetFanControlPolicy");
             _defFan = Fn<FDevFan>("nvmlDeviceSetDefaultFanSpeed_v2");
+            _throttle = Fn<FU64>("nvmlDeviceGetCurrentClocksEventReasons") ?? Fn<FU64>("nvmlDeviceGetCurrentClocksThrottleReasons");
             _lock = Fn<FLock>("nvmlDeviceSetGpuLockedClocks"); _unlock = Fn<FDev>("nvmlDeviceResetGpuLockedClocks");
             if (_numFans is not null && _numFans(_dev, out var n) == 0) FanCount = (int)n;
             if (_fanMinMax is not null && _fanMinMax(_dev, out var a, out var b) == 0 && b > 0) FanRange = ((int)a, (int)b);
@@ -106,5 +108,17 @@ public sealed class NvmlApi : IDisposable
 
     public string? PinClock(uint mhz) => _lock is null || !Available ? "not supported by this driver" : Ok(_lock(_dev, mhz, mhz));
     public string? ReleasePin() => _unlock is null || !Available ? "not supported by this driver" : Ok(_unlock(_dev));
+    public ulong? ThrottleReasons() => Available && _throttle is not null && _throttle(_dev, out var v) == 0 ? v : null;
+
+    // Which limit is holding the GPU back: heat, the power limit, or nothing.
+    public static (string Label, string Kind) Limiter(ulong? reasons)
+    {
+        if (reasons is not ulong r) return ("unknown", "unknown");
+        if ((r & 0x60) != 0) return ("heat (thermal slowdown)", "thermal");
+        if ((r & 0x80) != 0 || (r & 0x8) != 0) return ("hardware slowdown", "power");
+        if ((r & 0x4) != 0) return ("power limit", "power");
+        return ("none", "none");
+    }
+
     public void Dispose() { try { FanAuto(); } catch { } }
 }
