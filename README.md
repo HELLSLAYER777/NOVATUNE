@@ -1,3 +1,5 @@
+<p align="center"><img src="Assets/logo-1024.png" width="160" alt="NovaTune logo"></p>
+
 # NovaTune
 
 An open-source GPU/PC tuning and monitoring tool, built to go beyond MSI Afterburner.
@@ -36,7 +38,7 @@ The interface has eight pages: **Overview** (four live gauges and four 5-minute 
 | Feature | Status |
 |---|---|
 | CPU/GPU/RAM/storage sensors (temps, load, clocks, power, fans) | Working (LibreHardwareMonitor) |
-| Auto fan curve (interpolated, editable in code or JSON) | Working |
+| Fan curve editor: drag points, add/remove (up to 8), hysteresis, built-in presets (Silent, Balanced, Performance, Aggressive, Max) and your own saved presets | Working |
 | Manual fan control | In `SensorService.SetFan` (no UI slider yet) |
 | Power limit (NVIDIA) | Working (via `nvidia-smi -pl`) |
 | Clock lock min/max (NVIDIA) | Working (via `nvidia-smi -lgc`) |
@@ -66,7 +68,7 @@ The interface has eight pages: **Overview** (four live gauges and four 5-minute 
 
 ## Limits to know
 
-- **V/F curve:** NvAPIWrapper's curve and boost-table structures are reverse-engineered and were written for older GPU generations. Reading the curve may fail, or the driver may accept an edit and silently ignore it, on newer RTX cards. After every apply, NovaTune reads the curve back and reports whether the points really changed. Nothing here has been tested on real hardware by the author.
+- **V/F curve:** uses private NVAPI calls laid out like the Green Curve project (credit in `THIRD-PARTY-NOTICES.md`), which is validated on Pascal to Blackwell. NovaTune's port of that sequence has not been run on real hardware by its author. After every apply it reads the curve back and reports how many points really changed. Clock offsets, power, fans and the clock pin go through NVML.
 - **RTSS OSD:** NovaTune writes into RTSS's shared memory, so RivaTuner Statistics Server must be running and hooked into the game. The OSD text is plain; RTSS styling tags are not used yet. FPS is read from RTSS's per-app counters and is best-effort.
 
 - Settings that change GPU voltage or clocks can crash the system or damage hardware. Use at your own risk and test in small steps.

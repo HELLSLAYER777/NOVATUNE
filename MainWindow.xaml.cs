@@ -19,7 +19,9 @@ public partial class MainWindow : Window
     readonly Dashboard _dash = new();
     readonly DispatcherTimer _t = new() { Interval = TimeSpan.FromSeconds(1) };
     double _peakP, _peakC;
-    List<FanPoint> _curve = FanCurve.Default;
+    List<FanPoint> _curve = FanCurve.Default.ToList();
+    int _fanLast = -1;
+    double _fanRef;
     StreamWriter? _log;
     double _wh;
     DateTime _last = DateTime.Now;
@@ -39,6 +41,7 @@ public partial class MainWindow : Window
         NvInfo.Text = _nv.Available ? _nv.GpuName : "NVAPI unavailable: " + _nv.Error;
         StatusText.Text = "Ready.";
         ShowCurve();
+        RefreshPresets();
         ApplyDriverLimits();
         Editor.Changed += CurveChanged;
         Editor.ShiftProvider = () => ShiftBox.IsChecked == true;
@@ -46,7 +49,7 @@ public partial class MainWindow : Window
         if (_s.Error is not null) StatusText.Text = "Sensors unavailable: " + _s.Error;
         _t.Tick += (_, _) => Tick();
         _t.Start();
-        Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); _s.FanAuto(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
+        Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); FanDefault(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -65,6 +68,7 @@ public partial class MainWindow : Window
             p.Visibility = p.Name == tag ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "PageGames") { RefreshProcs(); RefreshSaved(); }
         if (tag == "PageCurve") LoadCurve();
+        if (tag == "PageCooling") RefreshPresets();
     }
 
     // Slider ranges follow exactly what the driver reports, so nothing beyond it can be selected.
@@ -87,7 +91,7 @@ public partial class MainWindow : Window
         s.Minimum = min; s.Maximum = Math.Max(min, max);
     }
 
-    void ShowCurve() => CurveText.Text = string.Join("   ·   ", _curve.Select(p => $"{p.Temp:0}°C → {p.Pct:0}%"));
+    void ShowCurve() => FanEditor.SetPoints(_curve);
 
     static string F(float? v, string unit) => v is float x ? $"{x:0} {unit}" : "--";
     static float? R(float? v) => v is float x ? MathF.Round(x) : null;
@@ -122,6 +126,7 @@ public partial class MainWindow : Window
         GClock.Max = Math.Max(2000, Math.Ceiling(_peakC / 500) * 500);
         ChartTemp.Push(tv); ChartLoad.Push(lv); ChartPower.Push(pv); ChartClock.Push(cv);
         if (PageCurve.Visibility == Visibility.Visible) { Editor.LiveMv = _nv.CurrentMv(); Editor.Refresh(); }
+        if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); }
         UpdateOsd(temp, load, power, clock);
 
         // Energy and cost
@@ -134,7 +139,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
 
         if (!_tripped && AutoFan.IsChecked == true && temp is float t)
-            _s.SetFan((int)FanCurve.Evaluate(_curve, t));
+            RunFan(t);
 
         _dash.Latest = new Snapshot(R(temp), R(load), R(power), R(clock), Math.Round(kwh, 4), _tripped, _game);
 
@@ -159,7 +164,8 @@ public partial class MainWindow : Window
         {
             if (!_tripped) { System.Media.SystemSounds.Exclamation.Play(); StatusText.Text = $"Watchdog: {t:0} °C, fans forced to 100%"; }
             _tripped = true;
-            _s.SetFan(100);
+            SetFanPct(100);
+            _fanLast = -1;
         }
         if (t >= hard && !_hardDone)
         {
@@ -169,7 +175,7 @@ public partial class MainWindow : Window
         if (_tripped && t < soft - 8)
         {
             _tripped = false; _hardDone = false;
-            if (AutoFan.IsChecked != true) _s.FanAuto();
+            if (AutoFan.IsChecked != true) FanDefault();
             StatusText.Text = "Watchdog: temperature back to normal";
         }
     }
@@ -342,9 +348,9 @@ public partial class MainWindow : Window
     void LockSel(object s, RoutedEventArgs e)
     {
         if (Sel is not VfPoint p) return;
-        StatusText.Text = _nv.LockVoltage(p.Mv); Editor.LockMv = p.Mv; Editor.Refresh();
+        StatusText.Text = _nv.PinClock(p.TargetMhz); Editor.LockMv = p.Mv; Editor.Refresh();
     }
-    void UnlockV(object s, RoutedEventArgs e) { StatusText.Text = _nv.LockVoltage(null); Editor.LockMv = null; Editor.Refresh(); }
+    void UnlockV(object s, RoutedEventArgs e) { StatusText.Text = _nv.ReleasePin(); Editor.LockMv = null; Editor.Refresh(); }
 
     // ---- OSD (RTSS) ----
     void UpdateOsd(float? temp, float? load, float? power, float? clock)
@@ -373,6 +379,54 @@ public partial class MainWindow : Window
             _osd.Write(text);
         }
         catch (Exception ex) { OsdStatus.Text = "OSD error: " + ex.Message; }
+    }
+
+    // ---- Fan control: NVML first (same as Green Curve), LibreHardwareMonitor as fallback ----
+    void SetFanPct(int pct) { if (!_nv.Nvml.SetFan(pct)) _s.SetFan(pct); }
+    void FanDefault() { _nv.Nvml.FanAuto(); _s.FanAuto(); _fanLast = -1; }
+
+    // Speed goes up immediately; it only comes down once the GPU has cooled by the hysteresis.
+    void RunFan(float t)
+    {
+        int target = (int)Math.Round(FanCurve.Evaluate(_curve, t));
+        var (mn, mx) = _nv.Nvml.FanRange;
+        target = Math.Clamp(target, mn, mx);
+        if (_fanLast < 0 || target > _fanLast || t <= _fanRef - HystSlider.Value)
+        {
+            if (target != _fanLast) SetFanPct(target);
+            _fanLast = target; _fanRef = t;
+        }
+    }
+
+    void FanToggle(object s, RoutedEventArgs e)
+    {
+        _fanLast = -1;
+        if (AutoFan.IsChecked != true && !_tripped) FanDefault();
+    }
+
+    void RefreshPresets() => PresetList.ItemsSource = FanPresetStore.Load().Keys.ToList();
+
+    void PresetClick(object s, RoutedEventArgs e)
+    {
+        var name = (string)((Button)s).Tag;
+        List<FanPoint>? pts = FanCurve.Presets.TryGetValue(name, out var a) ? a.ToList()
+            : FanPresetStore.Load().TryGetValue(name, out var c) ? c.ToList() : null;
+        if (pts is null) return;
+        _curve = pts; FanEditor.SetPoints(_curve); _fanLast = -1;
+        StatusText.Text = "Fan preset '" + name + "' loaded. Tick 'Use this curve' to run it.";
+    }
+
+    void SavePreset(object s, RoutedEventArgs e)
+    {
+        var name = PresetName.Text.Trim();
+        if (name == "") return;
+        var d = FanPresetStore.Load(); d[name] = _curve.ToList(); FanPresetStore.Save(d);
+        RefreshPresets(); StatusText.Text = "Saved fan preset '" + name + "'.";
+    }
+
+    void DeletePreset(object s, RoutedEventArgs e)
+    {
+        var d = FanPresetStore.Load(); d.Remove((string)((Button)s).Tag); FanPresetStore.Save(d); RefreshPresets();
     }
 
     void ResetEnergy(object s, RoutedEventArgs e) => _wh = 0;

@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:NovaTune"
-        Title="NovaTune" Width="1320" Height="820" MinWidth="1100" MinHeight="700"
+        Title="NovaTune" Icon="Assets/logo.png" Width="1320" Height="820" MinWidth="1100" MinHeight="700"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}"
         FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
   <Grid>
@@ -12,8 +12,11 @@
     <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
       <DockPanel Margin="18,24">
         <StackPanel DockPanel.Dock="Top" Margin="6,0,0,28">
-          <TextBlock FontSize="26" FontWeight="Bold"><Run Text="Nova"/><Run Text="Tune" Foreground="{StaticResource Accent}"/></TextBlock>
-          <TextBlock x:Name="NvInfo" Style="{StaticResource Sub}" Margin="0,4,0,0"/>
+          <StackPanel Orientation="Horizontal">
+            <Image Source="Assets/logo.png" Width="46" Height="46" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <TextBlock FontSize="24" FontWeight="Bold" VerticalAlignment="Center" Margin="12,0,0,0"><Run Text="Nova"/><Run Text="Tune" Foreground="{StaticResource Accent}"/></TextBlock>
+          </StackPanel>
+          <TextBlock x:Name="NvInfo" Style="{StaticResource Sub}" Margin="0,12,0,0"/>
         </StackPanel>
         <StackPanel>
           <RadioButton x:Name="NavOverview" Style="{StaticResource Nav}" Content="Overview" Tag="PageOverview" Checked="Nav"/>
@@ -91,16 +94,48 @@
         </ScrollViewer>
 
         <!-- Cooling & Safety -->
-        <ScrollViewer x:Name="PageCooling" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel>
-            <TextBlock Text="Cooling &amp; Safety" Style="{StaticResource H1}" Margin="6,0,6,14"/>
-            <UniformGrid Columns="2">
+        <Grid x:Name="PageCooling" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="350"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <TextBlock Text="Cooling &amp; Safety" Style="{StaticResource H1}" Margin="6,0,6,14" Grid.ColumnSpan="2"/>
+          <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0">
+            <local:FanCurveEditor x:Name="FanEditor" MinHeight="340"/>
+          </Border>
+          <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
                   <TextBlock Text="Fan curve" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Fan speed follows GPU temperature along the curve." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <CheckBox x:Name="AutoFan" Content="Auto fan curve"/>
-                  <TextBlock x:Name="CurveText" Style="{StaticResource Sub}" Margin="0,14,0,0"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0"
+                             Text="Drag points to shape the curve. Double-click empty space to add a point (up to 8). Right-click a point to remove it."/>
+                  <CheckBox x:Name="AutoFan" Content="Use this curve" Checked="FanToggle" Unchecked="FanToggle"/>
+                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=HystSlider, StringFormat={}{0:0} °C}"/><TextBlock Text="Hysteresis (slow ramp-down)" Style="{StaticResource Lbl}"/></DockPanel>
+                  <Slider x:Name="HystSlider" Minimum="0" Maximum="10" Value="2" TickFrequency="1" IsSnapToTickEnabled="True"/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                  <TextBlock Text="Presets" Style="{StaticResource H2}"/>
+                  <WrapPanel Margin="0,10,0,0">
+                    <Button Content="Silent" Tag="Silent" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
+                    <Button Content="Balanced" Tag="Balanced" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
+                    <Button Content="Performance" Tag="Performance" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
+                    <Button Content="Aggressive" Tag="Aggressive" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
+                    <Button Content="Max" Tag="Max" Click="PresetClick" Margin="0,0,8,8" Padding="12,7"/>
+                  </WrapPanel>
+                  <TextBlock Text="Save the current curve as a preset" Style="{StaticResource Lbl}"/>
+                  <TextBox x:Name="PresetName"/>
+                  <Button Content="Save preset" Style="{StaticResource Primary}" Click="SavePreset"/>
+                  <TextBlock Text="Your presets" Style="{StaticResource Lbl}" Margin="0,16,0,6"/>
+                  <ItemsControl x:Name="PresetList">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate><DataTemplate>
+                      <StackPanel Orientation="Horizontal" Margin="0,0,8,8">
+                        <Button Content="{Binding}" Tag="{Binding}" Click="PresetClick" Margin="0" Padding="12,7"/>
+                        <Button Content="×" Tag="{Binding}" Click="DeletePreset" Margin="4,0,0,0" Padding="9,7"/>
+                      </StackPanel>
+                    </DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
@@ -114,9 +149,9 @@
                   <Slider x:Name="HardSlider" Minimum="70" Maximum="105" Value="92" TickFrequency="1" IsSnapToTickEnabled="True"/>
                 </StackPanel>
               </Border>
-            </UniformGrid>
-          </StackPanel>
-        </ScrollViewer>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
 
         <!-- Games -->
         <Grid x:Name="PageGames" Visibility="Collapsed">
@@ -175,8 +210,8 @@
                 <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Drag a point up or down. Dashed line = stock, blue = edited, green = live voltage."/>
                 <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True"/>
                 <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel"/>
-                <Button Content="Lock voltage at this point" Click="LockSel"/>
-                <Button Content="Release voltage lock" Click="UnlockV"/>
+                <Button Content="Pin GPU clock at this point" Click="LockSel"/>
+                <Button Content="Release clock pin" Click="UnlockV"/>
 
                 <TextBlock Text="Quick undervolt" Style="{StaticResource H2}" Margin="0,22,0,0"/>
                 <TextBlock Text="Nothing above this voltage clocks higher than this frequency." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
@@ -196,7 +231,7 @@
                 <Button Content="Apply curve to GPU" Style="{StaticResource Primary}" Click="ApplyCurveClick" Margin="0,22,0,0"/>
                 <Button Content="Reload from GPU" Click="ReloadCurve"/>
                 <TextBlock Style="{StaticResource Sub}" Margin="0,12,0,0"
-                           Text="Experimental: curve access uses reverse-engineered NVAPI calls. After applying, NovaTune reads the curve back and tells you if the driver ignored it."/>
+                           Text="Uses the same driver calls as the Green Curve project. After applying, NovaTune reads the curve back and tells you if the driver ignored it. Run NovaTune as administrator."/>
               </StackPanel>
             </Border>
           </ScrollViewer>

@@ -9,6 +9,8 @@ public sealed class VfPoint
     public double Mv { get; init; }
     public double BaseMhz { get; init; }   // stock frequency at this voltage
     public double TargetMhz { get; set; }  // edited frequency at this voltage
+    public bool Editable { get; init; } = true;
+    public int CurrentDeltaKHz { get; init; }
 }
 
 public static class VfMath

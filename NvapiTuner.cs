@@ -15,9 +15,11 @@ public record DriverLimits(int CoreMin, int CoreMax, int MemMin, int MemMax, dou
 public sealed class NvapiTuner : IDisposable
 {
     readonly PhysicalGPU? _gpu;
+    readonly VfRaw _vf = new();
+    public NvmlApi Nvml { get; } = new();
     public string? Error { get; }
-    public bool Available => _gpu is not null;
-    public string GpuName => _gpu?.FullName ?? "none";
+    public bool Available => _gpu is not null || Nvml.Available || _vf.Ready;
+    public string GpuName => _gpu?.FullName ?? "NVIDIA GPU";
 
     public NvapiTuner()
     {
@@ -25,13 +27,26 @@ public sealed class NvapiTuner : IDisposable
         {
             NVIDIA.Initialize();
             _gpu = PhysicalGPU.GetPhysicalGPUs().FirstOrDefault();
-            if (_gpu is null) Error = "No NVIDIA GPU found";
+            if (_gpu is null && !Nvml.Available) Error = "No NVIDIA GPU found";
         }
         catch (Exception ex) { Error = ex.Message; }
     }
 
     // Offsets in MHz (as shown by the driver for the clock domain), power in %.
+    // NVML first (same path as Green Curve); NVAPI P-states only as a fallback.
     public string Apply(int coreMhz, int memMhz, float powerPercent)
+    {
+        if (!Nvml.Available) return ApplyViaWrapper(coreMhz, memMhz, powerPercent);
+        var log = new StringBuilder();
+        var e1 = Nvml.SetCoreOffset(coreMhz); log.AppendLine(e1 is null ? $"Core offset {coreMhz:+#;-#;0} MHz applied." : "Core offset failed: " + e1);
+        var e2 = Nvml.SetMemOffsetDisplay(memMhz); log.AppendLine(e2 is null ? $"Memory offset {memMhz:+#;-#;0} MHz applied." : "Memory offset failed: " + e2);
+        var e3 = Nvml.SetPowerPercent(powerPercent); log.AppendLine(e3 is null ? $"Power target {powerPercent:0}% applied." : "Power target failed: " + e3);
+        if ((e1 is not null || e2 is not null || e3 is not null) && _gpu is not null)
+            log.AppendLine("Trying the NVAPI fallback...").Append(ApplyViaWrapper(coreMhz, memMhz, powerPercent));
+        return log.ToString();
+    }
+
+    string ApplyViaWrapper(int coreMhz, int memMhz, float powerPercent)
     {
         if (_gpu is null) return "NVAPI unavailable: " + Error;
         var log = new StringBuilder();
@@ -67,41 +82,16 @@ public sealed class NvapiTuner : IDisposable
         return log.ToString();
     }
 
-    // ---- V/F curve (private NVAPI; structures are reverse-engineered, so support varies by GPU/driver) ----
-    public List<VfPoint> ReadCurve()
-    {
-        var curve = GPUApi.GetVFPCurve(_gpu!.Handle);
-        var table = GPUApi.GetClockBoostTable(_gpu.Handle);
-        var entries = curve.GPUCurveEntries; var deltas = table.GPUDeltas;
-        var pts = new List<VfPoint>();
-        for (int i = 0; i < entries.Length; i++)
-        {
-            if (entries[i].FrequencyInkHz == 0 || entries[i].VoltageInMicroV == 0) continue;
-            double cur = entries[i].FrequencyInkHz / 1000.0, d = deltas[i].FrequencyDeltaInkHz / 1000.0;
-            pts.Add(new VfPoint { Index = i, Mv = entries[i].VoltageInMicroV / 1000.0, BaseMhz = cur - d, TargetMhz = cur });
-        }
-        return pts;
-    }
+    // ---- V/F curve: raw NVAPI calls laid out like the Green Curve project (MIT) ----
+    public List<VfPoint> ReadCurve() => _vf.Read();
 
-    // Writes the per-point frequency deltas, then reads the curve back to check the driver really took them.
     public string ApplyCurve(List<VfPoint> pts)
     {
-        if (_gpu is null) return "NVAPI unavailable: " + Error;
         try
         {
-            try { GPUApi.EnableOverclockedPStates(_gpu.Handle); } catch { }
-            var table = GPUApi.GetClockBoostTable(_gpu.Handle);
-            foreach (var p in pts)
-            {
-                int kHz = (int)Math.Round(Math.Clamp(p.TargetMhz - p.BaseMhz, -400, 400) * 1000);
-                table.GPUDeltas[p.Index] = new PrivateClockBoostTableV1.GPUDelta(kHz);
-            }
-            GPUApi.SetClockBoostTable(_gpu.Handle, table);
-            var after = ReadCurve();
-            int ok = pts.Count(p => after.Any(a => a.Index == p.Index && Math.Abs(a.TargetMhz - p.TargetMhz) <= 15));
-            return ok >= pts.Count * 0.9
-                ? $"Curve applied and verified ({ok}/{pts.Count} points)."
-                : $"The driver accepted the call but only {ok}/{pts.Count} points changed. This GPU or driver probably ignores curve edits through NVAPI.";
+            int lo = -500_000, hi = 500_000; // kHz, until the driver tells us its own range
+            if (Nvml.CoreOffsetRange() is (int a, int b)) { lo = a * 1000; hi = b * 1000; }
+            return _vf.Apply(pts, lo, hi);
         }
         catch (Exception ex) { return "Curve apply failed: " + ex.Message; }
     }
@@ -112,20 +102,13 @@ public sealed class NvapiTuner : IDisposable
         catch (Exception ex) { return "Undervolt failed: " + ex.Message; }
     }
 
-    // Locks the GPU to one voltage point (like Afterburner's L key). Pass null to release.
-    public string LockVoltage(double? mv)
+    // Hard clock pin through NVML (minimum = maximum), Green Curve's second lock state.
+    public string PinClock(double mhz)
     {
-        if (_gpu is null) return "NVAPI unavailable: " + Error;
-        try
-        {
-            var l = mv is double v
-                ? new PrivateClockBoostLockV2.ClockBoostLock(PublicClockDomain.Graphics, ClockLockMode.Manual, (uint)Math.Round(v * 1000))
-                : new PrivateClockBoostLockV2.ClockBoostLock(PublicClockDomain.Graphics, ClockLockMode.None, 0);
-            GPUApi.SetClockBoostLock(_gpu.Handle, new PrivateClockBoostLockV2(new[] { l }));
-            return mv is double m ? $"Voltage locked at {m:0} mV." : "Voltage lock released.";
-        }
-        catch (Exception ex) { return "Voltage lock failed: " + ex.Message; }
+        var e = Nvml.PinClock((uint)Math.Round(mhz));
+        return e is null ? $"GPU clock pinned at {mhz:0} MHz." : "Pin failed: " + e;
     }
+    public string ReleasePin() { var e = Nvml.ReleasePin(); return e is null ? "Clock pin released." : "Release failed: " + e; }
 
     public double? CurrentMv()
     {
@@ -133,7 +116,7 @@ public sealed class NvapiTuner : IDisposable
     }
 
     // The exact ranges the driver allows for the core/memory offsets (MHz) and the power target (%).
-    public DriverLimits? ReadLimits()
+    DriverLimits? ReadLimitsWrapper()
     {
         if (_gpu is null) return null;
         try
@@ -151,7 +134,26 @@ public sealed class NvapiTuner : IDisposable
     }
 
     // Reports the current deltas and the limits the driver allows.
+    public DriverLimits? ReadLimits()
+    {
+        var c = Nvml.CoreOffsetRange();
+        if (c is null) return ReadLimitsWrapper();
+        var m = Nvml.MemOffsetRange(); var p = Nvml.PowerLimitsMw();
+        return new DriverLimits(c.Value.Min, c.Value.Max, m?.Min ?? 0, m?.Max ?? 0,
+            p is null ? null : Math.Ceiling(p.Value.Min * 100.0 / p.Value.Def),
+            p is null ? null : Math.Floor(p.Value.Max * 100.0 / p.Value.Def));
+    }
+
     public string Describe()
+    {
+        var l = Nvml.Available ? ReadLimits() : null;
+        if (l is null) return DescribeWrapper();
+        return $"{GpuName}\nCore offset: {l.CoreMin:+0;-0;0} to {l.CoreMax:+0;-0;0} MHz\nMemory offset: {l.MemMin:+0;-0;0} to {l.MemMax:+0;-0;0} MHz"
+            + (l.PowerMin is double a && l.PowerMax is double b ? $"\nPower target: {a:0} to {b:0} %" : "")
+            + $"\nFans: {Nvml.FanCount} (allowed {Nvml.FanRange.Min} to {Nvml.FanRange.Max} %)";
+    }
+
+    string DescribeWrapper()
     {
         if (_gpu is null) return "NVAPI unavailable: " + Error;
         try
@@ -178,5 +180,5 @@ public sealed class NvapiTuner : IDisposable
         return ((int)c.ClockDeltaRangeInkHz.Minimum, (int)c.ClockDeltaRangeInkHz.Maximum);
     }
 
-    public void Dispose() { try { NVIDIA.Unload(); } catch { } }
+    public void Dispose() { Nvml.Dispose(); try { NVIDIA.Unload(); } catch { } }
 }
