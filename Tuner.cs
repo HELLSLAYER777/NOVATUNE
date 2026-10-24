@@ -5,7 +5,21 @@ namespace NovaTune;
 // offsets and the V/F curve need vendor SDKs: see README roadmap.
 public static class Tuner
 {
-    public static string SetPowerLimit(int watts) => Run($"-pl {watts}");
+    public static (double Min, double Max)? PowerRange()
+    {
+        var parts = Run("--query-gpu=power.min_limit,power.max_limit --format=csv,noheader,nounits").Split(',');
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        return parts.Length >= 2 && double.TryParse(parts[0].Trim(), ci, out var lo) && double.TryParse(parts[1].Trim(), ci, out var hi)
+            ? (lo, hi) : null;
+    }
+
+    // Never sends a value outside the range the driver reports.
+    public static string SetPowerLimit(int watts)
+    {
+        var r = PowerRange();
+        if (r is not null) watts = Math.Clamp(watts, (int)Math.Ceiling(r.Value.Min), (int)Math.Floor(r.Value.Max));
+        return Run($"-pl {watts}");
+    }
     public static string LockClocks(string minMax) => Run($"-lgc {minMax}");
     public static string ResetClocks() => Run("-rgc");
 

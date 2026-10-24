@@ -25,3 +25,6 @@ public static class GameProfileStore
         File.WriteAllText(PathFor(), JsonSerializer.Serialize(d, new JsonSerializerOptions { WriteIndented = true }));
     }
 }
+
+public record ProcInfo(string Name, string Title, int MemMB, string Rtss);
+public record GameRow(string Game, int CoreMhz, int MemMhz, float PowerPct, int UvMv, int UvMhz, string Osd);

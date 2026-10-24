@@ -18,8 +18,10 @@
         <StackPanel>
           <RadioButton x:Name="NavOverview" Style="{StaticResource Nav}" Content="Overview" Tag="PageOverview" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Tuning" Tag="PageTuning" Checked="Nav"/>
+          <RadioButton Style="{StaticResource Nav}" Content="V/F Curve" Tag="PageCurve" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Cooling &amp; Safety" Tag="PageCooling" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Games" Tag="PageGames" Checked="Nav"/>
+          <RadioButton Style="{StaticResource Nav}" Content="OSD" Tag="PageOsd" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Sensors" Tag="PageSensors" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Settings" Tag="PageSettings" Checked="Nav"/>
         </StackPanel>
@@ -59,7 +61,7 @@
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
                   <TextBlock Text="NVIDIA overclock" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Applied through NVAPI. Values are clamped to the driver's limits." Style="{StaticResource Sub}" Margin="0,4,0,8"/>
+                  <TextBlock Text="Applied through NVAPI. Slider ranges are the limits your driver reports, so you cannot go beyond them." Style="{StaticResource Sub}" Margin="0,4,0,8"/>
                   <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=CoreSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Core clock offset" Style="{StaticResource Lbl}"/></DockPanel>
                   <Slider x:Name="CoreSlider" Minimum="-500" Maximum="500" TickFrequency="5" IsSnapToTickEnabled="True"/>
                   <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MemSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Memory clock offset" Style="{StaticResource Lbl}"/></DockPanel>
@@ -117,30 +119,120 @@
         </ScrollViewer>
 
         <!-- Games -->
-        <ScrollViewer x:Name="PageGames" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid x:Name="PageGames" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <DockPanel Margin="6,0,6,14">
+            <CheckBox x:Name="AutoGameBox" DockPanel.Dock="Right" Content="Auto-switch when a game runs" Margin="0"/>
+            <TextBlock Text="Game profiles" Style="{StaticResource H1}"/>
+          </DockPanel>
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="400"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource CardStyle}">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                  <Button DockPanel.Dock="Right" Content="Refresh" Click="RefreshProcsClick" Margin="8,0,0,0" Padding="12,7"/>
+                  <TextBox x:Name="ProcFilter" DockPanel.Dock="Right" Width="200" ToolTip="Filter programs" TextChanged="ProcFilterChanged"/>
+                  <TextBlock Text="Running programs" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0"
+                           Text="Select a program to edit its profile. A dot in the Rtss column means RivaTuner has hooked it (it is a game or 3D app)."/>
+                <DataGrid x:Name="ProcGrid" AutoGenerateColumns="True" SelectionMode="Single"
+                          HorizontalScrollBarVisibility="Disabled" SelectionChanged="ProcSelected"/>
+              </DockPanel>
+            </Border>
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                  <TextBlock Text="Profile for" Style="{StaticResource H2}"/>
+                  <TextBox x:Name="GameBox" Margin="0,10,0,0" ToolTip="Process name without .exe"/>
+                  <CheckBox x:Name="GameOsdBox" Content="Show OSD in this game" IsChecked="True"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,10,0,0"
+                             Text="Saving stores the current Tuning sliders, fan curve setting, power target, and the quick undervolt values from the V/F Curve page."/>
+                  <Button Content="Save current settings for this game" Style="{StaticResource Primary}" Click="SaveGame"/>
+                  <Button Content="Apply this profile now" Click="ApplyGameNow"/>
+                  <Button Content="Remove profile" Click="RemoveGame"/>
+                  <TextBlock Text="Saved games" Style="{StaticResource H2}" Margin="0,20,0,8"/>
+                  <DataGrid x:Name="SavedGrid" AutoGenerateColumns="True" SelectionMode="Single" Height="230"
+                            HorizontalScrollBarVisibility="Disabled" SelectionChanged="SavedSelected"/>
+                </StackPanel>
+              </Border>
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+
+        <!-- V/F curve -->
+        <Grid x:Name="PageCurve" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="320"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <TextBlock Text="V/F curve editor" Style="{StaticResource H1}" Margin="6,0,6,14" Grid.ColumnSpan="2"/>
+          <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0">
+            <local:CurveEditor x:Name="Editor" MinHeight="320"/>
+          </Border>
+          <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Border Style="{StaticResource CardStyle}">
+              <StackPanel>
+                <TextBlock Text="Selected point" Style="{StaticResource H2}"/>
+                <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Drag a point up or down. Dashed line = stock, blue = edited, green = live voltage."/>
+                <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True"/>
+                <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel"/>
+                <Button Content="Lock voltage at this point" Click="LockSel"/>
+                <Button Content="Release voltage lock" Click="UnlockV"/>
+
+                <TextBlock Text="Quick undervolt" Style="{StaticResource H2}" Margin="0,22,0,0"/>
+                <TextBlock Text="Nothing above this voltage clocks higher than this frequency." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
+                <TextBlock Text="Voltage (mV)" Style="{StaticResource Lbl}"/>
+                <TextBox x:Name="UvMvBox" Text="0"/>
+                <TextBlock Text="Frequency (MHz)" Style="{StaticResource Lbl}"/>
+                <TextBox x:Name="UvMhzBox" Text="0"/>
+                <Button Content="Use selected point" Click="UseSelected"/>
+                <Button Content="Preview undervolt" Click="PreviewUv"/>
+
+                <TextBlock Text="Whole curve" Style="{StaticResource H2}" Margin="0,22,0,0"/>
+                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=OffsetSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Offset all points" Style="{StaticResource Lbl}"/></DockPanel>
+                <Slider x:Name="OffsetSlider" Minimum="-150" Maximum="150" TickFrequency="15" IsSnapToTickEnabled="True"/>
+                <Button Content="Preview offset" Click="OffsetCurve"/>
+                <Button Content="Reset preview to stock" Click="ResetCurve"/>
+
+                <Button Content="Apply curve to GPU" Style="{StaticResource Primary}" Click="ApplyCurveClick" Margin="0,22,0,0"/>
+                <Button Content="Reload from GPU" Click="ReloadCurve"/>
+                <TextBlock Style="{StaticResource Sub}" Margin="0,12,0,0"
+                           Text="Experimental: curve access uses reverse-engineered NVAPI calls. After applying, NovaTune reads the curve back and tells you if the driver ignored it."/>
+              </StackPanel>
+            </Border>
+          </ScrollViewer>
+        </Grid>
+
+        <!-- OSD -->
+        <ScrollViewer x:Name="PageOsd" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
-            <TextBlock Text="Game profiles" Style="{StaticResource H1}" Margin="6,0,6,14"/>
+            <TextBlock Text="On-screen display" Style="{StaticResource H1}" Margin="6,0,6,14"/>
             <UniformGrid Columns="2">
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="Auto-switch" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Applies the saved profile when the game runs and restores your settings when it closes. Saves the current Tuning and Cooling settings." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                  <CheckBox x:Name="AutoGameBox" Content="Auto-switch when a game runs"/>
-                  <TextBlock Text="Game process name (e.g. cyberpunk2077)" Style="{StaticResource Lbl}"/>
-                  <TextBox x:Name="GameBox"/>
-                  <Button Content="Save current settings for this game" Style="{StaticResource Primary}" Click="SaveGame"/>
-                  <Button Content="Remove game profile" Click="RemoveGame"/>
+                  <TextBlock Text="RivaTuner (RTSS)" Style="{StaticResource H2}"/>
+                  <TextBlock x:Name="OsdStatus" Style="{StaticResource Sub}" Margin="0,4,0,0"/>
+                  <CheckBox x:Name="OsdEnable" Content="Show OSD in games"/>
+                  <CheckBox x:Name="OsdGameOnly" Content="Only while a game is detected" IsChecked="True"/>
+                  <CheckBox x:Name="OsdSingle" Content="Single line"/>
+                  <TextBlock Text="Items" Style="{StaticResource Lbl}" Margin="0,18,0,0"/>
+                  <CheckBox x:Name="OsdFps" Content="FPS" IsChecked="True"/>
+                  <CheckBox x:Name="OsdFrame" Content="Frame time"/>
+                  <CheckBox x:Name="OsdTemp" Content="GPU temperature" IsChecked="True"/>
+                  <CheckBox x:Name="OsdLoad" Content="GPU load" IsChecked="True"/>
+                  <CheckBox x:Name="OsdPower" Content="GPU power"/>
+                  <CheckBox x:Name="OsdClock" Content="GPU clock"/>
+                  <CheckBox x:Name="OsdVram" Content="VRAM used"/>
+                  <CheckBox x:Name="OsdCpuLoad" Content="CPU load"/>
+                  <CheckBox x:Name="OsdCpuTemp" Content="CPU temperature"/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="Saved games" Style="{StaticResource H2}" Margin="0,0,0,12"/>
-                  <ItemsControl x:Name="GameList">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate><DataTemplate>
-                      <Border Background="#1C2740" CornerRadius="8" Padding="12,6" Margin="0,0,8,8"><TextBlock Text="{Binding}"/></Border>
-                    </DataTemplate></ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                  <TextBlock Text="Preview" Style="{StaticResource H2}"/>
+                  <TextBlock Text="This exact text is sent to RTSS once per second. RTSS must be running and hooked into the game." Style="{StaticResource Sub}" Margin="0,4,0,12"/>
+                  <Border Background="#05070A" CornerRadius="10" Padding="14" MinHeight="140">
+                    <TextBlock x:Name="OsdPreview" FontFamily="Consolas" FontSize="15" Foreground="#E8ECF4"/>
+                  </Border>
                 </StackPanel>
               </Border>
             </UniformGrid>

@@ -35,6 +35,10 @@ public sealed class SensorService : IDisposable
     public float? GpuValue(SensorType type, string? nameContains = null) => Gpus().SelectMany(h => h.Sensors)
         .FirstOrDefault(s => s.SensorType == type && (nameContains is null || s.Name.Contains(nameContains)))?.Value;
 
+    public float? CpuValue(SensorType type, string? nameContains = null) => All()
+        .Where(h => h.HardwareType == HardwareType.Cpu).SelectMany(h => h.Sensors)
+        .FirstOrDefault(s => s.SensorType == type && (nameContains is null || s.Name.Contains(nameContains)))?.Value;
+
     public void SetFan(int pct)
     {
         foreach (var s in Gpus().SelectMany(h => h.Sensors).Where(s => s.SensorType == SensorType.Control))

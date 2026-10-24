@@ -27,6 +27,11 @@ public partial class MainWindow : Window
     bool _tripped, _hardDone;
     string? _game;
     Profile? _baseline;
+    readonly RtssOsd _osd = new();
+    List<VfPoint> _pts = new();
+    bool _osdAllowed = true;
+    static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase)
+        { "explorer", "ApplicationFrameHost", "TextInputHost", "SystemSettings", "ShellExperienceHost", "SearchHost", "NovaTune" };
 
     public MainWindow()
     {
@@ -34,11 +39,14 @@ public partial class MainWindow : Window
         NvInfo.Text = _nv.Available ? _nv.GpuName : "NVAPI unavailable: " + _nv.Error;
         StatusText.Text = "Ready.";
         ShowCurve();
+        ApplyDriverLimits();
+        Editor.Changed += CurveChanged;
+        Editor.ShiftProvider = () => ShiftBox.IsChecked == true;
         NavOverview.IsChecked = true;
         if (_s.Error is not null) StatusText.Text = "Sensors unavailable: " + _s.Error;
         _t.Tick += (_, _) => Tick();
         _t.Start();
-        Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); _s.FanAuto(); _s.Dispose(); _nv.Dispose(); };
+        Closed += (_, _) => { _log?.Dispose(); _dash.Dispose(); _s.FanAuto(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -53,15 +61,37 @@ public partial class MainWindow : Window
     void Nav(object s, RoutedEventArgs e)
     {
         var tag = (string)((RadioButton)s).Tag;
-        foreach (var p in new FrameworkElement[] { PageOverview, PageTuning, PageCooling, PageGames, PageSensors, PageSettings })
+        foreach (var p in new FrameworkElement[] { PageOverview, PageTuning, PageCurve, PageCooling, PageGames, PageOsd, PageSensors, PageSettings })
             p.Visibility = p.Name == tag ? Visibility.Visible : Visibility.Collapsed;
-        if (tag == "PageGames") GameList.ItemsSource = GameProfileStore.Load().Keys.ToList();
+        if (tag == "PageGames") { RefreshProcs(); RefreshSaved(); }
+        if (tag == "PageCurve") LoadCurve();
+    }
+
+    // Slider ranges follow exactly what the driver reports, so nothing beyond it can be selected.
+    void ApplyDriverLimits()
+    {
+        var l = _nv.ReadLimits();
+        if (l is null) { StatusText.Text = "Driver limits unavailable, using default slider ranges."; return; }
+        SetRange(CoreSlider, l.CoreMin, l.CoreMax);
+        SetRange(MemSlider, l.MemMin, l.MemMax);
+        if (l.PowerMin is double a && l.PowerMax is double b) SetRange(PowerPctSlider, a, b);
+        StatusText.Text = $"Slider limits from the driver: core {l.CoreMin:+0;-0;0} to {l.CoreMax:+0;-0;0} MHz, memory {l.MemMin:+0;-0;0} to {l.MemMax:+0;-0;0} MHz"
+            + (l.PowerMin is double p0 && l.PowerMax is double p1 ? $", power {p0:0} to {p1:0} %." : ".");
+        if (Tuner.PowerRange() is (double lo, double hi))
+            PowerBox.ToolTip = $"Allowed by the driver: {lo:0} to {hi:0} W";
+    }
+
+    static void SetRange(Slider s, double min, double max)
+    {
+        s.IsEnabled = max > min; // a range of zero means the driver does not allow changing it
+        s.Minimum = min; s.Maximum = Math.Max(min, max);
     }
 
     void ShowCurve() => CurveText.Text = string.Join("   ·   ", _curve.Select(p => $"{p.Temp:0}°C → {p.Pct:0}%"));
 
     static string F(float? v, string unit) => v is float x ? $"{x:0} {unit}" : "--";
     static float? R(float? v) => v is float x ? MathF.Round(x) : null;
+    static int I(string s) => int.TryParse(s, out var v) ? v : 0;
     static double D(string s, double def) => double.TryParse(s, out var v) ? v : def;
 
     void Tick()
@@ -91,6 +121,8 @@ public partial class MainWindow : Window
         GPower.Max = Math.Max(100, Math.Ceiling(_peakP / 50) * 50);
         GClock.Max = Math.Max(2000, Math.Ceiling(_peakC / 500) * 500);
         ChartTemp.Push(tv); ChartLoad.Push(lv); ChartPower.Push(pv); ChartClock.Push(cv);
+        if (PageCurve.Visibility == Visibility.Visible) { Editor.LiveMv = _nv.CurrentMv(); Editor.Refresh(); }
+        UpdateOsd(temp, load, power, clock);
 
         // Energy and cost
         var now = DateTime.Now; var dt = (now - _last).TotalSeconds; _last = now;
@@ -157,18 +189,21 @@ public partial class MainWindow : Window
         {
             _baseline ??= CurrentProfile();
             ApplyProfile(games[hit], true);
+            _osdAllowed = games[hit].Osd;
             StatusText.Text = $"Game profile active: {hit}. " + StatusText.Text;
         }
         else if (_baseline is not null)
         {
             ApplyProfile(_baseline, true);
             _baseline = null;
+            _osdAllowed = true;
         }
         _game = hit;
     }
 
     Profile CurrentProfile() => new(int.Parse(PowerBox.Text), ClockBox.Text, AutoFan.IsChecked == true, _curve,
-        (int)CoreSlider.Value, (int)MemSlider.Value, (float)PowerPctSlider.Value);
+        (int)CoreSlider.Value, (int)MemSlider.Value, (float)PowerPctSlider.Value,
+        I(UvMvBox.Text), I(UvMhzBox.Text), GameOsdBox.IsChecked == true);
 
     void ApplyProfile(Profile p, bool toGpu)
     {
@@ -180,7 +215,14 @@ public partial class MainWindow : Window
         MemSlider.Value = p.MemOffsetMhz;
         PowerPctSlider.Value = p.PowerPercent;
         ShowCurve();
-        if (toGpu && _nv.Available) StatusText.Text = _nv.Apply(p.CoreOffsetMhz, p.MemOffsetMhz, p.PowerPercent).Trim();
+        UvMvBox.Text = p.UvMv.ToString();
+        UvMhzBox.Text = p.UvMhz.ToString();
+        GameOsdBox.IsChecked = p.Osd;
+        if (toGpu && _nv.Available)
+        {
+            StatusText.Text = _nv.Apply(p.CoreOffsetMhz, p.MemOffsetMhz, p.PowerPercent).Trim();
+            if (p.UvMv > 0 && p.UvMhz > 0) StatusText.Text += " " + _nv.ApplyUndervolt(p.UvMv, p.UvMhz);
+        }
     }
 
     string GameName()
@@ -194,7 +236,7 @@ public partial class MainWindow : Window
         var n = GameName(); if (n == "") return;
         var d = GameProfileStore.Load(); d[n] = CurrentProfile(); GameProfileStore.Save(d);
         StatusText.Text = $"Saved profile for {n}";
-        GameList.ItemsSource = d.Keys.ToList();
+        RefreshSaved();
     }
 
     void RemoveGame(object s, RoutedEventArgs e)
@@ -202,7 +244,135 @@ public partial class MainWindow : Window
         var d = GameProfileStore.Load();
         StatusText.Text = d.Remove(GameName()) ? "Removed game profile" : "No profile with that name";
         GameProfileStore.Save(d);
-        GameList.ItemsSource = d.Keys.ToList();
+        RefreshSaved();
+    }
+
+    // ---- Games: process picker and saved profiles ----
+    void RefreshProcs()
+    {
+        var q = ProcFilter.Text.Trim();
+        var hooked = _osd.Connected ? _osd.Apps().Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>();
+        var list = new List<ProcInfo>();
+        foreach (var p in Process.GetProcesses())
+            using (p)
+            {
+                try
+                {
+                    if (p.MainWindowHandle == IntPtr.Zero || p.Id == Environment.ProcessId || Skip.Contains(p.ProcessName)) continue;
+                    var title = p.MainWindowTitle; if (title == "") continue;
+                    if (q != "" && !p.ProcessName.Contains(q, StringComparison.OrdinalIgnoreCase) && !title.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                    list.Add(new ProcInfo(p.ProcessName, title, (int)(p.WorkingSet64 / 1048576), hooked.Contains(p.ProcessName) ? "●" : ""));
+                }
+                catch { }
+            }
+        ProcGrid.ItemsSource = list.OrderByDescending(x => x.Rtss).ThenByDescending(x => x.MemMB).ToList();
+    }
+
+    void RefreshSaved() => SavedGrid.ItemsSource = GameProfileStore.Load().Select(kv => new GameRow(kv.Key,
+        kv.Value.CoreOffsetMhz, kv.Value.MemOffsetMhz, kv.Value.PowerPercent, kv.Value.UvMv, kv.Value.UvMhz, kv.Value.Osd ? "on" : "off")).ToList();
+
+    void RefreshProcsClick(object s, RoutedEventArgs e) => RefreshProcs();
+    void ProcFilterChanged(object s, TextChangedEventArgs e) { if (IsLoaded) RefreshProcs(); }
+    void ProcSelected(object s, SelectionChangedEventArgs e) { if (ProcGrid.SelectedItem is ProcInfo p) GameBox.Text = p.Name; }
+
+    void SavedSelected(object s, SelectionChangedEventArgs e)
+    {
+        if (SavedGrid.SelectedItem is not GameRow g) return;
+        GameBox.Text = g.Game;
+        if (GameProfileStore.Load().TryGetValue(g.Game, out var p)) ApplyProfile(p, false);
+    }
+
+    void ApplyGameNow(object s, RoutedEventArgs e)
+    {
+        if (GameProfileStore.Load().TryGetValue(GameName(), out var p)) ApplyProfile(p, true);
+        else StatusText.Text = "No saved profile with that name.";
+    }
+
+    // ---- V/F curve ----
+    void LoadCurve()
+    {
+        if (!_nv.Available) { StatusText.Text = "NVAPI unavailable: " + _nv.Error; return; }
+        try
+        {
+            _pts = _nv.ReadCurve(); Editor.SetPoints(_pts);
+            StatusText.Text = $"V/F curve loaded: {_pts.Count} points.";
+        }
+        catch (Exception ex) { StatusText.Text = "Cannot read the V/F curve on this GPU/driver: " + ex.Message; }
+    }
+
+    void CurveChanged()
+    {
+        if (Editor.Selected < 0 || Editor.Selected >= _pts.Count) return;
+        var p = _pts[Editor.Selected];
+        PointInfo.Text = $"{p.Mv:0} mV · {p.TargetMhz:0} MHz (stock {p.BaseMhz:0}, change {p.TargetMhz - p.BaseMhz:+0;-0;0} MHz)";
+    }
+
+    VfPoint? Sel => Editor.Selected >= 0 && Editor.Selected < _pts.Count ? _pts[Editor.Selected] : null;
+
+    void FlattenSel(object s, RoutedEventArgs e)
+    {
+        if (Sel is not VfPoint p) return;
+        VfMath.Flatten(_pts, p.Mv, p.TargetMhz); Editor.Refresh();
+        StatusText.Text = $"Preview: nothing above {p.Mv:0} mV exceeds {p.TargetMhz:0} MHz. Press Apply curve to GPU.";
+    }
+    void UseSelected(object s, RoutedEventArgs e)
+    {
+        if (Sel is not VfPoint p) return;
+        UvMvBox.Text = $"{p.Mv:0}"; UvMhzBox.Text = $"{p.TargetMhz:0}";
+    }
+    void PreviewUv(object s, RoutedEventArgs e)
+    {
+        if (_pts.Count == 0 || I(UvMvBox.Text) <= 0 || I(UvMhzBox.Text) <= 0) return;
+        VfMath.Flatten(_pts, I(UvMvBox.Text), I(UvMhzBox.Text)); Editor.Refresh();
+        StatusText.Text = "Undervolt preview ready. Press Apply curve to GPU.";
+    }
+    void OffsetCurve(object s, RoutedEventArgs e) { VfMath.Offset(_pts, OffsetSlider.Value); Editor.Refresh(); }
+    void ResetCurve(object s, RoutedEventArgs e) { VfMath.Reset(_pts); Editor.Refresh(); }
+    void ReloadCurve(object s, RoutedEventArgs e) => LoadCurve();
+
+    void ApplyCurveClick(object s, RoutedEventArgs e)
+    {
+        if (_pts.Count == 0) return;
+        if (MessageBox.Show("Write this V/F curve to the GPU?\nAn unstable undervolt can crash games or the driver. Settings reset after a reboot.",
+                "NovaTune", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        StatusText.Text = _nv.ApplyCurve(_pts);
+        LoadCurve();
+    }
+
+    void LockSel(object s, RoutedEventArgs e)
+    {
+        if (Sel is not VfPoint p) return;
+        StatusText.Text = _nv.LockVoltage(p.Mv); Editor.LockMv = p.Mv; Editor.Refresh();
+    }
+    void UnlockV(object s, RoutedEventArgs e) { StatusText.Text = _nv.LockVoltage(null); Editor.LockMv = null; Editor.Refresh(); }
+
+    // ---- OSD (RTSS) ----
+    void UpdateOsd(float? temp, float? load, float? power, float? clock)
+    {
+        try
+        {
+            if (!_osd.Connected && _tick % 3 == 0) _osd.Open();
+            var app = _osd.Connected ? _osd.Apps().OrderByDescending(a => a.Fps).FirstOrDefault() : null;
+            OsdStatus.Text = !_osd.Connected ? "RTSS not detected. Start RivaTuner Statistics Server."
+                : app is null ? "RTSS connected. No game detected." : $"RTSS connected · {app.Name} · {app.Fps:0} FPS";
+            if (OsdEnable.IsChecked != true || !_osdAllowed || (OsdGameOnly.IsChecked == true && app is null))
+            { _osd.Clear(); OsdPreview.Text = ""; return; }
+
+            var p = new List<string>();
+            if (OsdFps.IsChecked == true && app is not null) p.Add($"FPS {app.Fps:0}");
+            if (OsdFrame.IsChecked == true && app is not null) p.Add($"{app.FrameMs:0.0} ms");
+            if (OsdTemp.IsChecked == true) p.Add("GPU " + F(temp, "°C"));
+            if (OsdLoad.IsChecked == true) p.Add("GPU load " + F(load, "%"));
+            if (OsdPower.IsChecked == true) p.Add("GPU " + F(power, "W"));
+            if (OsdClock.IsChecked == true) p.Add("GPU " + F(clock, "MHz"));
+            if (OsdVram.IsChecked == true) p.Add("VRAM " + F(_s.GpuValue(SensorType.SmallData, "Memory Used"), "MB"));
+            if (OsdCpuLoad.IsChecked == true) p.Add("CPU load " + F(_s.CpuValue(SensorType.Load, "Total"), "%"));
+            if (OsdCpuTemp.IsChecked == true) p.Add("CPU " + F(_s.CpuValue(SensorType.Temperature), "°C"));
+            var text = string.Join(OsdSingle.IsChecked == true ? "  |  " : "\n", p);
+            OsdPreview.Text = text;
+            _osd.Write(text);
+        }
+        catch (Exception ex) { OsdStatus.Text = "OSD error: " + ex.Message; }
     }
 
     void ResetEnergy(object s, RoutedEventArgs e) => _wh = 0;
@@ -235,7 +405,7 @@ public partial class MainWindow : Window
         MessageBox.Show(_nv.Apply(0, 0, 100));
     }
 
-    void ShowLimits(object s, RoutedEventArgs e) => MessageBox.Show(_nv.Describe());
+    void ShowLimits(object s, RoutedEventArgs e) { ApplyDriverLimits(); MessageBox.Show(_nv.Describe()); }
 
     void SaveProfile(object s, RoutedEventArgs e) => ProfileStore.Save(CurrentProfile());
 
