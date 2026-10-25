@@ -39,6 +39,25 @@ public sealed class SensorService : IDisposable
         .Where(h => h.HardwareType == HardwareType.Cpu).SelectMany(h => h.Sensors)
         .FirstOrDefault(s => s.SensorType == type && (nameContains is null || s.Name.Contains(nameContains)))?.Value;
 
+    public static bool PawnIoInstalled
+    {
+        get { try { return LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled; } catch { return false; } }
+    }
+
+    // Picks the most meaningful CPU temperature that actually has a reading.
+    public float? CpuTemp()
+    {
+        var temps = All().Where(h => h.HardwareType == HardwareType.Cpu).SelectMany(h => h.Sensors)
+            .Where(x => x.SensorType == SensorType.Temperature && x.Value is float f && f > 0 && f < 150).ToList();
+        if (temps.Count == 0) return null;
+        foreach (var key in new[] { "Package", "Tctl", "Tdie", "Core Max", "Average", "CPU" })
+            if (temps.FirstOrDefault(x => x.Name.Contains(key, StringComparison.OrdinalIgnoreCase)) is { } hit) return hit.Value;
+        return temps.Max(x => x.Value);
+    }
+
+    public List<(string Name, float Rpm)> GpuFanRpms() => Gpus().SelectMany(h => h.Sensors)
+        .Where(x => x.SensorType == SensorType.Fan && x.Value is not null).Select(x => (x.Name, x.Value!.Value)).ToList();
+
     public float? MemValue() => All().Where(h => h.HardwareType == HardwareType.Memory).SelectMany(h => h.Sensors)
         .FirstOrDefault(x => x.SensorType == SensorType.Load && x.Name == "Memory")?.Value;
 

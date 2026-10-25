@@ -19,14 +19,14 @@ An open-source GPU tuning, cooling and monitoring tool for NVIDIA cards, built t
 | **Overview** | A dashboard you build yourself: 16 values available as round gauges and as 5-minute graphs (GPU temperature, load, power, core and memory clock, VRAM, fan, voltage; CPU load and temperature; RAM; FPS and frame time from RTSS) plus three calculated analytics: **efficiency (MHz per watt)**, **performance per watt** and **thermal headroom**. Each graph shows its minimum, average and maximum. A live **limiter** badge tells you whether the power limit, heat or nothing is holding the GPU back. |
 | **Analytics** | Session statistics table (now, min, average, max for every value), CSV report export, and plain-language **insights** ("the power limit held the GPU back for 40% of the time, raise the power target or undervolt"). |
 | **Tuning** | Core offset, memory offset and power target sliders limited to exactly what your driver allows. **Quick profiles** (Eco, Balanced, Performance) set a safe power target and fan curve in one click. |
-| **V/F Curve** | Draggable voltage/frequency curve, flatten-above-a-point undervolt, quick undervolt by voltage and MHz, whole-curve offset, clock pin, live voltage marker, read-back check after applying. |
-| **Cooling & Safety** | Fan curve editor (drag points, double-click to add up to 8, right-click to remove), hysteresis, built-in presets (Silent, Balanced, Performance, Aggressive, Max) and your own saved presets. **Safety watchdog:** forces fans to 100% above one temperature and removes the overclock above another. |
+| **V/F Curve** | Draggable voltage/frequency curve (also keyboard-controlled with a floating clock-speed note on the selected point), flatten-above-a-point undervolt, quick undervolt by voltage and MHz, whole-curve offset, clock pin, live voltage marker, read-back check after applying. |
+| **Cooling & Safety** | Fan curve editor (drag points or use the arrow keys, double-click to add up to 8, right-click to remove), live per-channel fan speeds, hysteresis, built-in presets (Silent, Balanced, Performance, Aggressive, Max) and your own saved presets. **Safety watchdog:** forces fans to 100% above one temperature and removes the overclock above another. |
 | **Games** | Running-program picker (RTSS-hooked games marked), per-game profiles with tuning, fan curve, undervolt and OSD on/off; auto-switch when a game starts and restore when it closes. |
 | **OSD** | On-screen display through RTSS: FPS, frame time, GPU temperature/load/power/clock, VRAM, CPU load and temperature, on one line or several. |
 | **Sensors** | Searchable table of every sensor. |
-| **Settings** | **Minimize to tray**, close-to-tray, start minimized, **start with Windows** (administrator, no prompt), **apply my saved profile at startup** with a crash guard, CSV logging, save/load profile. |
+| **Settings** | **Minimize to tray**, close-to-tray, start minimized, **start with Windows** (administrator, no prompt), **apply my saved profile at startup** with a crash guard, CSV logging, save/load profile, **sensor driver** status. |
 
-Every slider, switch and button has a short explanation underneath it and a tooltip.
+Every slider, switch and button has a short explanation underneath it and a tooltip. The interface is animated throughout: gauges sweep, graphs glide and pulse, cards rise into place and lift on hover, toggles slide, and pages fade in.
 
 ## 3. Roadmap
 
@@ -39,6 +39,7 @@ Every slider, switch and button has a short explanation underneath it and a tool
 
 - Changing GPU clocks, power or voltage can crash the system or damage hardware. Use at your own risk and change things in small steps.
 - The V/F curve uses private driver calls. After every apply NovaTune reads the curve back and reports how many points the driver really accepted. NovaTune has not been verified on every GPU generation.
+- CPU temperature needs the free, signed **PawnIO** driver (Settings shows whether it is installed). Without it the CPU temperature cannot be read.
 - The OSD writes into RTSS, so RivaTuner Statistics Server must be running and hooked into the game. FPS comes from RTSS counters and is best-effort.
 - The watchdog, game switching and fan curve only run while NovaTune is open. Hiding it to the tray keeps them running; closing it for real does not.
 - The app must run as administrator (the manifest requests it).

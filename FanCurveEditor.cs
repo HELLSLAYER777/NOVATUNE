@@ -15,6 +15,10 @@ public sealed class FanCurveEditor : FrameworkElement
     public double? LiveFan { get; set; }
     public event Action? Changed;
 
+    public FanCurveEditor() { Focusable = true; FocusVisualStyle = null; }
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e) { base.OnGotKeyboardFocus(e); InvalidateVisual(); }
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e) { base.OnLostKeyboardFocus(e); InvalidateVisual(); }
+
     public void SetPoints(List<FanPoint> p) { Points = p; Selected = -1; InvalidateVisual(); }
     public void Refresh() => InvalidateVisual();
 
@@ -75,6 +79,8 @@ public sealed class FanCurveEditor : FrameworkElement
             }
             else dc.DrawEllipse(brush, null, c, 5, 5);
         }
+        if (IsKeyboardFocused)
+            dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x70, 0x22, 0xD3, 0xEE)), 1.5), new Rect(L - 3, T - 3, w - L - R + 6, h - T - B + 6), 6, 6);
     }
 
     int Hit(Point m)
@@ -99,6 +105,7 @@ public sealed class FanCurveEditor : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        Focus();
         var m = e.GetPosition(this); int i = Hit(m);
         bool inside = m.X > L && m.X < ActualWidth - R && m.Y > T && m.Y < ActualHeight - B;
         if (i < 0 && e.ClickCount == 2 && inside && Points.Count < MaxPoints)
@@ -128,6 +135,34 @@ public sealed class FanCurveEditor : FrameworkElement
         double t = Math.Clamp(Math.Round(TempAt(m.X)), lo, hi), p = Math.Clamp(Math.Round(PctAt(m.Y)), 0, 100);
         Points[Selected] = new FanPoint((float)t, (float)p);
         Fix(Selected); InvalidateVisual(); Changed?.Invoke();
+    }
+
+    void SetPoint(int i, double t, double pct)
+    {
+        double lo = i == 0 ? T0 : Points[i - 1].Temp + 1, hi = i == Points.Count - 1 ? T1 : Points[i + 1].Temp - 1;
+        Points[i] = new FanPoint((float)Math.Clamp(t, lo, hi), (float)Math.Clamp(pct, 0, 100));
+        Fix(i);
+    }
+
+    // Left/Right pick a point, Up/Down change its speed by 1% (Shift = 5%), Ctrl+Left/Right change its temperature by 1 degree.
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (Points.Count == 0) return;
+        if (Selected < 0) Selected = 0;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        var p = Points[Selected];
+        switch (e.Key)
+        {
+            case Key.Left when ctrl: SetPoint(Selected, p.Temp - 1, p.Pct); break;
+            case Key.Right when ctrl: SetPoint(Selected, p.Temp + 1, p.Pct); break;
+            case Key.Left: Selected = Math.Max(0, Selected - 1); break;
+            case Key.Right: Selected = Math.Min(Points.Count - 1, Selected + 1); break;
+            case Key.Up: SetPoint(Selected, p.Temp, p.Pct + (shift ? 5 : 1)); break;
+            case Key.Down: SetPoint(Selected, p.Temp, p.Pct - (shift ? 5 : 1)); break;
+            default: return;
+        }
+        e.Handled = true; InvalidateVisual(); Changed?.Invoke();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)

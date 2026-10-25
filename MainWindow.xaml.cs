@@ -65,10 +65,16 @@ public partial class MainWindow : Window
         {
             bool on = p.Name == tag;
             p.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (on) p.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+            if (on)
+            {
+                var tt = new TranslateTransform(0, 18); p.RenderTransform = tt;
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                p.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+                tt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
+            }
         }
         if (tag == "PageGames") { RefreshProcs(); RefreshSaved(); }
-        if (tag == "PageCurve") LoadCurve();
+        if (tag == "PageCurve") { LoadCurve(); Dispatcher.InvokeAsync(() => Editor.Focus(), System.Windows.Threading.DispatcherPriority.Loaded); }
         if (tag == "PageCooling") RefreshPresets();
     }
 
@@ -320,7 +326,7 @@ public partial class MainWindow : Window
             if (OsdClock.IsChecked == true) p.Add("GPU " + F(clock, "MHz"));
             if (OsdVram.IsChecked == true) p.Add("VRAM " + F(_s.GpuValue(SensorType.SmallData, "Memory Used"), "MB"));
             if (OsdCpuLoad.IsChecked == true) p.Add("CPU load " + F(_s.CpuValue(SensorType.Load, "Total"), "%"));
-            if (OsdCpuTemp.IsChecked == true) p.Add("CPU " + F(_s.CpuValue(SensorType.Temperature), "°C"));
+            if (OsdCpuTemp.IsChecked == true) p.Add("CPU " + F(_s.CpuTemp(), "°C"));
             var text = string.Join(OsdSingle.IsChecked == true ? "  |  " : "\n", p);
             OsdPreview.Text = text;
             _osd.Write(text);

@@ -37,6 +37,10 @@ public sealed class CurveEditor : FrameworkElement
     public Func<bool>? ShiftProvider { get; set; }
     public event Action? Changed;
 
+    public CurveEditor() { Focusable = true; FocusVisualStyle = null; }
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e) { base.OnGotKeyboardFocus(e); InvalidateVisual(); }
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e) { base.OnLostKeyboardFocus(e); InvalidateVisual(); }
+
     public void SetPoints(List<VfPoint> p)
     {
         Points = p; Selected = p.Count > 0 ? p.Count / 2 : -1;
@@ -107,11 +111,31 @@ public sealed class CurveEditor : FrameworkElement
             if (i == Selected) dc.DrawEllipse(accent, new Pen(Brushes.White, 2.5), c, 7, 7);
             else dc.DrawEllipse(accent, null, c, 3.2, 3.2);
         }
+
+        // A small note that follows the selected point and shows its clock speed.
+        if (Selected >= 0 && Selected < Points.Count)
+        {
+            var sp = Points[Selected]; var pt = new Point(X(sp.Mv), Y(sp.TargetMhz));
+            var big = Ui.Text(this, $"{sp.TargetMhz:0} MHz", 16, Brushes.White, true);
+            var small = Ui.Text(this, $"{sp.Mv:0} mV  ·  {sp.TargetMhz - sp.BaseMhz:+0;-0;0} MHz", 11, Ui.Muted);
+            double bw = Math.Max(big.Width, small.Width) + 22, bh = big.Height + small.Height + 14;
+            double bx = pt.X + 18, by = pt.Y - bh - 16;
+            if (bx + bw > w - R) bx = pt.X - 18 - bw;
+            if (by < T) by = pt.Y + 18;
+            if (by + bh > h - B) by = h - B - bh;
+            dc.DrawLine(new Pen(accent, 1) { DashStyle = DashStyles.Dot }, pt, new Point(bx < pt.X ? bx + bw : bx, by < pt.Y ? by + bh : by));
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0xF2, 0x15, 0x19, 0x22)), new Pen(accent, 1.3), new Rect(bx, by, bw, bh), 9, 9);
+            dc.DrawText(big, new Point(bx + 11, by + 6));
+            dc.DrawText(small, new Point(bx + 11, by + 7 + big.Height));
+        }
+        if (IsKeyboardFocused)
+            dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x70, 0x4F, 0x8C, 0xFF)), 1.5), new Rect(L - 3, T - 3, w - L - R + 6, h - T - B + 6), 6, 6);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        Focus();
         if (Points.Count == 0) return;
         Range();
         var m = e.GetPosition(this); int best = -1; double bd = 16 * 16;
@@ -128,20 +152,49 @@ public sealed class CurveEditor : FrameworkElement
         Selected = best; _drag = true; CaptureMouse(); Refresh();
     }
 
+    // Moves one point (and, if enabled, everything to its right) and keeps the curve rising.
+    void Move(int idx, double mhz, bool snap)
+    {
+        Range();
+        mhz = Math.Clamp(mhz, _y0, _y1);
+        if (snap) mhz = Math.Round(mhz / 15) * 15; // GPU clocks move in 15 MHz bins
+        var p = Points[idx]; double d = mhz - p.TargetMhz; p.TargetMhz = mhz;
+        if (ShiftProvider?.Invoke() == true)
+            for (int j = idx + 1; j < Points.Count; j++) Points[j].TargetMhz += d;
+        for (int j = idx + 1; j < Points.Count; j++)
+            if (Points[j].TargetMhz < Points[j - 1].TargetMhz) Points[j].TargetMhz = Points[j - 1].TargetMhz;
+        for (int j = idx - 1; j >= 0; j--)
+            if (Points[j].TargetMhz > Points[j + 1].TargetMhz) Points[j].TargetMhz = Points[j + 1].TargetMhz;
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         if (!_drag || Selected < 0) return;
         Range();
         double mhz = _y0 + (1 - (e.GetPosition(this).Y - T) / (ActualHeight - T - B)) * (_y1 - _y0);
-        mhz = Math.Round(Math.Clamp(mhz, _y0, _y1) / 15) * 15; // GPU clocks move in 15 MHz bins
-        var p = Points[Selected]; double d = mhz - p.TargetMhz; p.TargetMhz = mhz;
-        if (ShiftProvider?.Invoke() == true)
-            for (int j = Selected + 1; j < Points.Count; j++) Points[j].TargetMhz += d;
-        for (int j = Selected + 1; j < Points.Count; j++)
-            if (Points[j].TargetMhz < Points[j - 1].TargetMhz) Points[j].TargetMhz = Points[j - 1].TargetMhz;
-        for (int j = Selected - 1; j >= 0; j--)
-            if (Points[j].TargetMhz > Points[j + 1].TargetMhz) Points[j].TargetMhz = Points[j + 1].TargetMhz;
+        Move(Selected, mhz, true);
+        Refresh();
+    }
+
+    // Left/Right pick a point, Up/Down change its speed by one 15 MHz step (Shift = bigger steps).
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (Points.Count == 0) return;
+        if (Selected < 0) Selected = Points.Count / 2;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        switch (e.Key)
+        {
+            case Key.Left: Selected = Math.Max(0, Selected - (shift ? 5 : 1)); break;
+            case Key.Right: Selected = Math.Min(Points.Count - 1, Selected + (shift ? 5 : 1)); break;
+            case Key.Home: Selected = 0; break;
+            case Key.End: Selected = Points.Count - 1; break;
+            case Key.Up: Move(Selected, Points[Selected].TargetMhz + (shift ? 75 : 15), false); break;
+            case Key.Down: Move(Selected, Points[Selected].TargetMhz - (shift ? 75 : 15), false); break;
+            default: return;
+        }
+        e.Handled = true;
         Refresh();
     }
 

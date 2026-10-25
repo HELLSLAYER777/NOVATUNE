@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using LibreHardwareMonitor.Hardware;
 namespace NovaTune;
 
@@ -15,12 +18,15 @@ public partial class MainWindow
     readonly SessionStats _stats = new();
     readonly TrayIcon _tray = new();
     readonly AppSettings _cfg = AppSettings.Load();
+    static readonly Color Gc = Color.FromRgb(0x34, 0xD3, 0x99), Ac = Color.FromRgb(0xFB, 0xBF, 0x24), Rc = Color.FromRgb(0xF8, 0x71, 0x71);
+    readonly Dictionary<string, int> _zones = new();
     RtssApp? _app;
     bool _exiting, _loadingCfg, _tipShown;
     int _stableTicks;
 
     void InitFeatures()
     {
+        AttachHoverAll(this);
         _loadingCfg = true;
         OptTray.IsChecked = _cfg.MinimizeToTray; OptCloseTray.IsChecked = _cfg.CloseToTray;
         OptStartMin.IsChecked = _cfg.StartMinimized; OptApplyStart.IsChecked = _cfg.ApplyOnStart;
@@ -56,6 +62,7 @@ public partial class MainWindow
         var chart = new AreaChart { Title = m.Name.ToUpperInvariant(), Unit = m.Unit, Stroke = col, Max = m.Max };
         _charts[m.Id] = chart;
         _chartCards[m.Id] = new Border { Style = (Style)FindResource("CardStyle"), Padding = new Thickness(0), Height = 250, Child = chart, ToolTip = m.Note };
+        AttachHover(_gaugeCards[m.Id]); AttachHover(_chartCards[m.Id]);
     }
 
     CheckBox Picker(Metric m, List<string> selection)
@@ -77,6 +84,43 @@ public partial class MainWindow
         var charts = _cfg.Charts.Where(_chartCards.ContainsKey).ToList();
         foreach (var id in charts) ChartHost.Children.Add(_chartCards[id]);
         ChartHost.Columns = charts.Count <= 1 ? 1 : charts.Count <= 4 ? 2 : 3;
+        int n = 0;
+        foreach (var card in GaugeHost.Children.OfType<Border>().Concat(ChartHost.Children.OfType<Border>())) Enter(card, n++);
+    }
+
+    // Cards fade and rise into place one after another.
+    static void Enter(Border b, int n)
+    {
+        var delay = TimeSpan.FromMilliseconds(55 * n);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        b.Opacity = 0;
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(380)) { BeginTime = delay, EasingFunction = ease };
+        fade.Completed += (_, _) => { b.BeginAnimation(OpacityProperty, null); b.Opacity = 1; };
+        b.BeginAnimation(OpacityProperty, fade);
+        if (b.RenderTransform is TranslateTransform tt)
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(420)) { BeginTime = delay, EasingFunction = ease });
+    }
+
+    // Cards lift slightly and their border glows when the mouse is over them.
+    void AttachHover(Border b)
+    {
+        var tt = new TranslateTransform(); b.RenderTransform = tt;
+        var line = ((SolidColorBrush)FindResource("Line")).Color;
+        var brush = new SolidColorBrush(line); b.BorderBrush = brush;
+        var glow = Color.FromRgb(0x3A, 0x5A, 0xA6);
+        DoubleAnimation Y(double to) => new(to, TimeSpan.FromMilliseconds(170)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        b.MouseEnter += (_, _) => { tt.BeginAnimation(TranslateTransform.YProperty, Y(-3)); brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(glow, TimeSpan.FromMilliseconds(170))); };
+        b.MouseLeave += (_, _) => { tt.BeginAnimation(TranslateTransform.YProperty, Y(0)); brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(line, TimeSpan.FromMilliseconds(240))); };
+    }
+
+    void AttachHoverAll(DependencyObject d)
+    {
+        var card = (Style)FindResource("CardStyle");
+        foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
+        {
+            if (c is Border b && b.Style == card && b.Child is not (DataGrid or CurveEditor or FanCurveEditor)) AttachHover(b);
+            AttachHoverAll(c);
+        }
     }
 
     void ToggleCustomize(object s, RoutedEventArgs e) =>
@@ -112,7 +156,7 @@ public partial class MainWindow
             ["gpu_fan"] = _s.GpuValue(SensorType.Control, "Fan"),
             ["gpu_volt"] = _cfg.Gauges.Contains("gpu_volt") || _cfg.Charts.Contains("gpu_volt") ? _nv.CurrentMv() : null,
             ["cpu_load"] = _s.CpuValue(SensorType.Load, "Total"),
-            ["cpu_temp"] = _s.CpuValue(SensorType.Temperature),
+            ["cpu_temp"] = _s.CpuTemp(),
             ["ram"] = _s.MemValue(),
             ["fps"] = _app?.Fps, ["frametime"] = _app?.FrameMs,
         };
@@ -125,14 +169,18 @@ public partial class MainWindow
             v.TryGetValue(m.Id, out var o);
             double val = o ?? 0;
             _charts[m.Id].Push((float)val);
-            var g = _gauges[m.Id]; g.Value = val;
+            var g = _gauges[m.Id]; g.AnimateTo(val);
             if (m.Max <= 0)
             {
                 _peaks[m.Id] = Math.Max(_peaks.GetValueOrDefault(m.Id), val);
                 double floor = m.Id is "gpu_clock" or "gpu_memclock" ? 2000 : m.Id == "gpu_power" ? 100 : m.Id == "vram" ? 4000 : 10;
                 g.Max = Math.Max(floor, NiceMax(_peaks[m.Id]));
             }
-            if (m.Id is "gpu_temp" or "cpu_temp") g.Accent = val < 70 ? Green : val < 82 ? Amber : Red;
+            if (m.Id is "gpu_temp" or "cpu_temp")
+            {
+                int zone = val < 70 ? 0 : val < 82 ? 1 : 2;
+                if (!_zones.TryGetValue(m.Id, out var last) || last != zone) { _zones[m.Id] = zone; g.SetAccent(zone == 0 ? Gc : zone == 1 ? Ac : Rc); }
+            }
             if (o.HasValue) _stats.Add(m.Id, val);
         }
 
@@ -142,6 +190,7 @@ public partial class MainWindow
         LimiterText.Foreground = lim.Kind switch { "none" => Green, "unknown" => Ui.Muted, "power" => Amber, _ => Red };
         if (load is float lw && lw > 85 && temp is float tw) _stats.Busy(tw, lim.Kind);
         _tray.SetText($"NovaTune · {F(temp, "°C")} · {F(load, "%")}");
+        if (_tick == 3 || (PageSettings.Visibility == Visibility.Visible && _tick % 2 == 0)) UpdateDriverStatus();
 
         if (PageAnalytics.Visibility == Visibility.Visible)
         {
@@ -150,7 +199,7 @@ public partial class MainWindow
             if (_tick % 5 == 0 || InsightText.Text == "") InsightText.Text = _stats.Insights();
         }
         if (PageCurve.Visibility == Visibility.Visible) { Editor.LiveMv = _nv.CurrentMv(); Editor.Refresh(); }
-        if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); }
+        if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); UpdateFanChannels(); }
 
         try { Watchdog(temp); if (_tick % 3 == 0) GameWatch(); }
         catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
@@ -170,6 +219,31 @@ public partial class MainWindow
             _log.Flush();
         }
         else { _log?.Dispose(); _log = null; }
+    }
+
+    // ---- sensor driver and fan channels ----
+    void UpdateDriverStatus()
+    {
+        bool installed = SensorService.PawnIoInstalled; var ct = _s.CpuTemp();
+        DriverStatus.Text = (installed ? "PawnIO driver: installed." : "PawnIO driver: not installed.") + "\n"
+            + (ct is float f ? $"CPU temperature: {f:0} °C (working)" : "CPU temperature: not available.");
+        if (_tick == 3 && ct is null)
+            StatusText.Text = installed ? "CPU temperature is not reported by this CPU or motherboard."
+                : "CPU temperature needs the PawnIO driver. Open Settings, Sensor driver, install it, then restart NovaTune.";
+    }
+
+    void GetPawnIo(object s, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("https://pawnio.eu/") { UseShellExecute = true }); }
+        catch (Exception ex) { StatusText.Text = "Could not open the browser: " + ex.Message; }
+    }
+
+    void UpdateFanChannels()
+    {
+        var sp = _nv.Nvml.FanSpeeds(); var rpm = _s.GpuFanRpms();
+        var text = $"{_nv.Nvml.FanCount} control channel(s): " + (sp.Length == 0 ? "not available" : string.Join("   ", sp.Select((v, i) => $"#{i + 1} {(v >= 0 ? v + "%" : "--")}")));
+        if (rpm.Count > 0) text += "\nSensors: " + string.Join("   ", rpm.Select(r => $"{r.Name} {r.Rpm:0} RPM"));
+        FanChannelText.Text = text;
     }
 
     // ---- analytics ----
@@ -231,6 +305,7 @@ public partial class MainWindow
 
     void StartupActions()
     {
+        if (Content is UIElement root) root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420)));
         if (_cfg.ApplyOnStart)
         {
             if (_cfg.PendingApply)

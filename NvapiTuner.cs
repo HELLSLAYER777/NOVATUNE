@@ -150,7 +150,7 @@ public sealed class NvapiTuner : IDisposable
         if (l is null) return DescribeWrapper();
         return $"{GpuName}\nCore offset: {l.CoreMin:+0;-0;0} to {l.CoreMax:+0;-0;0} MHz\nMemory offset: {l.MemMin:+0;-0;0} to {l.MemMax:+0;-0;0} MHz"
             + (l.PowerMin is double a && l.PowerMax is double b ? $"\nPower target: {a:0} to {b:0} %" : "")
-            + $"\nFans: {Nvml.FanCount} (allowed {Nvml.FanRange.Min} to {Nvml.FanRange.Max} %)";
+            + $"\nFan channels: {Nvml.FanCount} (one channel can drive several physical fans; allowed {Nvml.FanRange.Min} to {Nvml.FanRange.Max} %)";
     }
 
     string DescribeWrapper()

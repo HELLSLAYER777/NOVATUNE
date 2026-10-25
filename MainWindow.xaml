@@ -173,6 +173,9 @@
                   <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=HystSlider, StringFormat={}{0:0} °C}"/><TextBlock Text="Hysteresis (slow ramp-down)" Style="{StaticResource Lbl}"/></DockPanel>
                   <Slider x:Name="HystSlider" Minimum="0" Maximum="10" Value="2" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="Stops the fans from speeding up and slowing down all the time. Fans speed up at once, but only slow down after the GPU has cooled by this many degrees."/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,0" Text="Stops the fans from speeding up and slowing down all the time. Fans speed up at once, but only slow down after the GPU has cooled by this many degrees."/>
+                  <TextBlock Text="Fan channels" Style="{StaticResource Lbl}" Margin="0,14,0,4"/>
+                  <TextBlock x:Name="FanChannelText" TextWrapping="Wrap"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="The driver reports fan control channels, not physical fans. On a card with three fans, two or more fans usually share a channel, so NovaTune sets every channel the driver exposes and all of the fans follow the curve. Use the live speeds above to check."/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardStyle}">
@@ -277,7 +280,7 @@
             <Border Style="{StaticResource CardStyle}">
               <StackPanel>
                 <TextBlock Text="Selected point" Style="{StaticResource H2}"/>
-                <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Drag a point up or down. Dashed line = stock, blue = edited, green = live voltage."/>
+                <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Click a point or press an arrow key. Left and Right choose a point, Up and Down change its speed (hold Shift for bigger steps), or drag it with the mouse. Dashed line = stock, blue = edited, green = live voltage."/>
                 <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True" ToolTip="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
                 <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
                 <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel" ToolTip="Sets every point to the right of the selected one to the same speed. This is the standard undervolt: the GPU never uses more voltage than needed for that speed."/>
@@ -399,6 +402,14 @@
                   <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Puts your saved profile back into the sliders. Press Apply on the Tuning page to send it to the GPU."/>
                   <CheckBox x:Name="LogBox" Content="Log sensors to a CSV file" Margin="0,18,0,0" ToolTip="Record every sensor each second."/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="Writes every sensor value, once per second, to a CSV file in your Documents folder. Useful for tracking down problems later."/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                  <TextBlock Text="Sensor driver" Style="{StaticResource H2}"/>
+                  <TextBlock x:Name="DriverStatus" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,6,0,0" Text="Reading the CPU temperature needs a small signed driver called PawnIO, the same one other hardware monitors use. Install it, then restart NovaTune."/>
+                  <Button Content="Get PawnIO (opens the website)" Click="GetPawnIo" ToolTip="Opens the PawnIO page in your browser."/>
                 </StackPanel>
               </Border>
             </UniformGrid>

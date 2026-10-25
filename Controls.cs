@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 namespace NovaTune;
 
 static class Ui
@@ -27,6 +28,21 @@ public sealed class Gauge : FrameworkElement
     public double Max { get => (double)GetValue(MaxProperty); set => SetValue(MaxProperty, value); }
     public string Label { get => (string)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
     public Brush Accent { get => (Brush)GetValue(AccentProperty); set => SetValue(AccentProperty, value); }
+
+    // Sweeps the needle smoothly instead of jumping.
+    public void AnimateTo(double v)
+    {
+        var a = new DoubleAnimation(v, TimeSpan.FromMilliseconds(900)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        Timeline.SetDesiredFrameRate(a, 30);
+        BeginAnimation(ValueProperty, a);
+    }
+
+    // Fades the arc colour smoothly (for example green to amber as the GPU heats up).
+    public void SetAccent(Color c)
+    {
+        if (Accent is SolidColorBrush b && !b.IsFrozen) b.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(c, TimeSpan.FromMilliseconds(500)));
+        else Accent = new SolidColorBrush(c);
+    }
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -65,7 +81,24 @@ public sealed class AreaChart : FrameworkElement
     public Color Stroke { get; set; } = Colors.DodgerBlue;
     public double Max { get; set; } // 0 = automatic scale
 
-    public void Push(float v) { _d.Add(v); if (_d.Count > N) _d.RemoveAt(0); InvalidateVisual(); }
+    // 0 -> 1 between samples; makes the graph glide left continuously and drives the live pulse.
+    public static readonly DependencyProperty PhaseProperty = DependencyProperty.Register("Phase", typeof(double), typeof(AreaChart),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public double Phase { get => (double)GetValue(PhaseProperty); set => SetValue(PhaseProperty, value); }
+
+    public AreaChart() { ClipToBounds = true; }
+
+    public void Push(float v)
+    {
+        _d.Add(v); if (_d.Count > N) _d.RemoveAt(0);
+        if (IsVisible)
+        {
+            var a = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(1));
+            Timeline.SetDesiredFrameRate(a, 30);
+            BeginAnimation(PhaseProperty, a);
+        }
+        else InvalidateVisual();
+    }
 
     static double Nice(double v)
     {
@@ -101,24 +134,29 @@ public sealed class AreaChart : FrameworkElement
         if (_d.Count < 2) return;
 
         double step = w / (N - 1);
-        Point P(int i) => new(w - (_d.Count - 1 - i) * step, top + ph - ph * Math.Min(_d[i] / max, 1));
+        double el = 1 - Phase; // time since the last sample, 0..1
+        Point P(int i) => new(w - (_d.Count - 1 - i + el) * step, top + ph - ph * Math.Min(_d[i] / max, 1));
         var line = new StreamGeometry();
         using (var c = line.Open())
         {
             c.BeginFigure(P(0), false, false);
             for (int i = 1; i < _d.Count; i++) c.LineTo(P(i), true, true);
+            c.LineTo(new Point(w, P(_d.Count - 1).Y), true, true);
         }
         var area = new StreamGeometry();
         using (var c = area.Open())
         {
             c.BeginFigure(new Point(P(0).X, top + ph), true, true);
             for (int i = 0; i < _d.Count; i++) c.LineTo(P(i), true, false);
-            c.LineTo(new Point(P(_d.Count - 1).X, top + ph), true, false);
+            c.LineTo(new Point(w, P(_d.Count - 1).Y), true, false);
+            c.LineTo(new Point(w, top + ph), true, false);
         }
         var fill = new LinearGradientBrush(Color.FromArgb(0x70, Stroke.R, Stroke.G, Stroke.B),
                                            Color.FromArgb(0, Stroke.R, Stroke.G, Stroke.B), 90);
         dc.DrawGeometry(fill, null, area);
         dc.DrawGeometry(null, new Pen(stroke, 2.2) { LineJoin = PenLineJoin.Round }, line);
-        dc.DrawEllipse(stroke, null, P(_d.Count - 1), 4, 4);
+        var live = new Point(w - 8, P(_d.Count - 1).Y); // pulsing live indicator at the right edge
+        dc.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(150 * (1 - el)), Stroke.R, Stroke.G, Stroke.B)), null, live, 4 + 10 * el, 4 + 10 * el);
+        dc.DrawEllipse(stroke, null, live, 4, 4);
     }
 }
