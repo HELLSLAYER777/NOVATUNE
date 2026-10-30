@@ -26,7 +26,6 @@
           <RadioButton x:Name="NavOverview" Style="{StaticResource Nav}" Content="Overview" Tag="PageOverview" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Analytics" Tag="PageAnalytics" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Tuning" Tag="PageTuning" Checked="Nav"/>
-          <RadioButton Style="{StaticResource Nav}" Content="V/F Curve" Tag="PageCurve" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Cooling &amp; Safety" Tag="PageCooling" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="Games" Tag="PageGames" Checked="Nav"/>
           <RadioButton Style="{StaticResource Nav}" Content="OSD" Tag="PageOsd" Checked="Nav"/>
@@ -109,34 +108,119 @@
           </ScrollViewer>
         </Grid>
 
-        <!-- Tuning -->
-        <ScrollViewer x:Name="PageTuning" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel>
-            <StackPanel Margin="6,0,6,14">
-              <TextBlock Text="Tuning" Style="{StaticResource H1}"/>
-              <TextBlock Style="{StaticResource Sub}" Text="Change how fast your GPU runs and how much power it may use. Slider limits come from your driver, so you cannot go past what the card allows."/>
-            </StackPanel>
-            <UniformGrid Columns="2">
+        <!-- Tuning (clocks, power and the voltage/frequency curve in one place) -->
+        <Grid x:Name="PageTuning" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="400"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Grid.ColumnSpan="2" Margin="6,0,6,14">
+            <TextBlock Text="Tuning" Style="{StaticResource H1}"/>
+            <TextBlock Style="{StaticResource Sub}" Text="Clocks, power and the voltage/frequency curve in one place. The chart shows what your GPU does at each voltage; the sliders move the whole curve, and you can drag single points to fine-tune. Limits come from your driver."/>
+          </StackPanel>
+
+          <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0" Tag="nohover">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <local:CurveEditor x:Name="Editor" MinHeight="300"/>
+              <Border Grid.Row="1" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="18,12">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <TextBlock Text="Selected point" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="PointMhzBox" Width="84" TextAlignment="Right" Padding="8,5" KeyDown="PointKey" LostFocus="PointCommit"
+                             ToolTip="Type an exact speed for the selected point and press Enter."/>
+                    <TextBlock Text="MHz" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                  </StackPanel>
+                  <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" VerticalAlignment="Center"
+                             Text="Click a point or press an arrow key. Left and Right choose a point, Up and Down change its speed (Shift for bigger steps), or drag it. Dashed line = stock, blue = edited, green = live voltage."/>
+                </DockPanel>
+              </Border>
+            </Grid>
+          </Border>
+
+          <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                  <TextBlock Text="Overclock" Style="{StaticResource H2}"/>
-                  <DockPanel Margin="0,8,0,0"><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=CoreSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Core clock offset" Style="{StaticResource Lbl}" Margin="0,4,0,4"/></DockPanel>
-                  <Slider x:Name="CoreSlider" Minimum="-500" Maximum="500" TickFrequency="5" IsSnapToTickEnabled="True" ToolTip="Core clock offset"/>
-                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="Raises or lowers the graphics clock at every voltage. A small positive value can add speed; too much crashes games. Change it in small steps and test."/>
-                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MemSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Memory clock offset" Style="{StaticResource Lbl}" Margin="0,4,0,4"/></DockPanel>
+                  <TextBlock Text="Clocks and power" Style="{StaticResource H2}"/>
+                  <TextBlock x:Name="CurveModeText" Style="{StaticResource Sub}" Foreground="#4F8CFF" Margin="0,4,0,0"/>
+
+                  <DockPanel Margin="0,14,0,2">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                      <TextBox Width="84" TextAlignment="Right" Padding="8,5" ToolTip="Type an exact value and press Enter."
+                               Text="{Binding Value, ElementName=CoreSlider, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}}" KeyDown="NumKey" LostFocus="NumCommit"/>
+                      <TextBlock Text="MHz" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Text="Core clock offset" VerticalAlignment="Center" Foreground="{StaticResource Text}"/>
+                  </DockPanel>
+                  <Slider x:Name="CoreSlider" Minimum="-500" Maximum="500" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="CoreChanged" ToolTip="Core clock offset"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="Raises or lowers the graphics clock. In curve mode it shifts every point of the curve by the same amount. A small positive value can add speed; too much crashes games. Change it in small steps and test."/>
+
+                  <DockPanel Margin="0,10,0,2">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                      <TextBox Width="84" TextAlignment="Right" Padding="8,5" ToolTip="Type an exact value and press Enter."
+                               Text="{Binding Value, ElementName=MemSlider, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}}" KeyDown="NumKey" LostFocus="NumCommit"/>
+                      <TextBlock Text="MHz" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Text="Memory clock offset" VerticalAlignment="Center" Foreground="{StaticResource Text}"/>
+                  </DockPanel>
                   <Slider x:Name="MemSlider" Minimum="-1000" Maximum="2000" TickFrequency="10" IsSnapToTickEnabled="True" ToolTip="Memory clock offset"/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="Raises or lowers the video memory speed. Too high causes glitches or crashes. The numbers match what other tuning tools show."/>
-                  <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=PowerPctSlider, StringFormat={}{0:0} %}"/><TextBlock Text="Power target" Style="{StaticResource Lbl}" Margin="0,4,0,4"/></DockPanel>
+
+                  <DockPanel Margin="0,10,0,2">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                      <TextBox Width="84" TextAlignment="Right" Padding="8,5" ToolTip="Type an exact value and press Enter."
+                               Text="{Binding Value, ElementName=PowerPctSlider, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}}" KeyDown="NumKey" LostFocus="NumCommit"/>
+                      <TextBlock Text="%" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Text="Power target" VerticalAlignment="Center" Foreground="{StaticResource Text}"/>
+                  </DockPanel>
                   <Slider x:Name="PowerPctSlider" Minimum="50" Maximum="150" Value="100" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="Power target"/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,6" Text="How much power the card may use, as a share of its default limit. More power allows higher clocks under load; less runs cooler and quieter."/>
-                  <Button Content="Apply" Style="{StaticResource Primary}" Click="ApplyNvapi" ToolTip="Sends these three values to the GPU."/>
-                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Sends the three values to the GPU. They reset after a reboot unless you apply a saved profile at startup (Settings)."/>
-                  <Button Content="Reset to stock" Click="ResetNvapi" ToolTip="Offsets back to 0 and power target back to 100%."/>
-                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Puts both clock offsets back to 0 and the power target back to 100%."/>
+
+                  <Button Content="Apply" Style="{StaticResource Primary}" Click="ApplyNvapi" ToolTip="Sends the clocks, power and the curve shown to the GPU."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Sends everything on this page to the GPU. If the driver refuses something, NovaTune tries NVAPI directly and tells you what happened. Settings reset after a reboot unless you apply a saved profile at startup."/>
+                  <Button Content="Reset to stock" Click="ResetNvapi" ToolTip="Offsets to 0, power to 100%, curve back to stock."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Puts both offsets back to 0, the power target back to 100% and the curve back to stock, and applies it."/>
                   <Button Content="Show driver limits" Click="ShowLimits" ToolTip="Shows the ranges your driver allows."/>
                   <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Lists the exact ranges your driver allows for each setting."/>
                 </StackPanel>
               </Border>
+
+              <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                  <TextBlock Text="Undervolt tools" Style="{StaticResource H2}"/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Undervolting makes the GPU use less voltage for the same speed: less heat, less noise and often steadier clocks."/>
+                  <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True" ToolTip="Moving a point also moves the points to its right."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
+                  <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel" ToolTip="Caps the speed from the selected point's voltage upward."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Sets every point to the right of the selected one to the same speed. This is the standard undervolt: the GPU never uses more voltage than needed for that speed."/>
+
+                  <TextBlock Text="Quick undervolt" Style="{StaticResource Lbl}" Margin="0,16,0,4"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <TextBlock Text="Voltage (mV)" Style="{StaticResource Sub}"/>
+                      <TextBox x:Name="UvMvBox" Text="0" TextAlignment="Right" Padding="8,5" ToolTip="The voltage where the speed cap starts."/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                      <TextBlock Text="Speed (MHz)" Style="{StaticResource Sub}"/>
+                      <TextBox x:Name="UvMhzBox" Text="0" TextAlignment="Right" Padding="8,5" ToolTip="The highest speed allowed from that voltage upward."/>
+                    </StackPanel>
+                  </Grid>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Type a voltage and the highest speed to allow from it, for example 900 mV and 1800 MHz. Saved with your profiles and game profiles."/>
+                  <Button Content="Use selected point" Click="UseSelected" ToolTip="Fills both boxes from the selected point."/>
+                  <Button Content="Preview undervolt" Click="PreviewUv" ToolTip="Shows the undervolt on the chart without changing the GPU."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Shows the result on the chart only. Press Apply to send it to the GPU."/>
+
+                  <TextBlock Text="Testing" Style="{StaticResource Lbl}" Margin="0,16,0,0"/>
+                  <Button Content="Pin GPU clock at this point" Click="LockSel" ToolTip="Holds the GPU at this exact clock until released."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Forces the GPU to stay at this exact clock speed until you release it. Useful for testing stability."/>
+                  <Button Content="Release clock pin" Click="UnlockV" ToolTip="Lets the GPU change clocks freely again."/>
+                  <Button Content="Reset curve preview" Click="ResetCurve" ToolTip="Puts the chart back to stock (nothing is sent to the GPU)."/>
+                  <Button Content="Reload from GPU" Click="ReloadCurve" ToolTip="Reads the real curve again and drops your unsent changes."/>
+                  <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="After every apply NovaTune reads the curve back, so the chart always shows what the GPU really has. Run NovaTune as administrator."/>
+                </StackPanel>
+              </Border>
+
               <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
                   <TextBlock Text="Quick profiles" Style="{StaticResource H2}"/>
@@ -149,9 +233,9 @@
                   <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Highest allowed power target and the Performance fan curve. More speed in demanding games, with more heat and noise."/>
                 </StackPanel>
               </Border>
-            </UniformGrid>
-          </StackPanel>
-        </ScrollViewer>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
 
         <!-- Cooling & Safety -->
         <Grid x:Name="PageCooling" Visibility="Collapsed">
@@ -266,56 +350,6 @@
               </Border>
             </ScrollViewer>
           </Grid>
-        </Grid>
-
-        <!-- V/F curve -->
-        <Grid x:Name="PageCurve" Visibility="Collapsed">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="320"/></Grid.ColumnDefinitions>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <StackPanel Margin="6,0,6,14" Grid.ColumnSpan="2"><TextBlock Text="V/F curve editor" Style="{StaticResource H1}"/><TextBlock Style="{StaticResource Sub}" Text="Each point is a voltage and the speed the GPU runs at it. Lowering the speed at high voltages (undervolting) cuts heat and power for almost the same performance."/></StackPanel>
-          <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0">
-            <local:CurveEditor x:Name="Editor" MinHeight="320"/>
-          </Border>
-          <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <Border Style="{StaticResource CardStyle}">
-              <StackPanel>
-                <TextBlock Text="Selected point" Style="{StaticResource H2}"/>
-                <TextBlock x:Name="PointInfo" Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Click a point or press an arrow key. Left and Right choose a point, Up and Down change its speed (hold Shift for bigger steps), or drag it with the mouse. Dashed line = stock, blue = edited, green = live voltage."/>
-                <CheckBox x:Name="ShiftBox" Content="Shift following points too" IsChecked="True" ToolTip="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="When on, moving a point also moves every point to its right by the same amount, so the curve keeps its shape."/>
-                <Button Content="Flatten curve above this point" Style="{StaticResource Primary}" Click="FlattenSel" ToolTip="Sets every point to the right of the selected one to the same speed. This is the standard undervolt: the GPU never uses more voltage than needed for that speed."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Sets every point to the right of the selected one to the same speed. This is the standard undervolt: the GPU never uses more voltage than needed for that speed."/>
-                <Button Content="Pin GPU clock at this point" Click="LockSel" ToolTip="Forces the GPU to stay at this exact clock speed until you release it. Useful for testing stability."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Forces the GPU to stay at this exact clock speed until you release it. Useful for testing stability."/>
-                <Button Content="Release clock pin" Click="UnlockV" ToolTip="Lets the GPU change its clock speed freely again."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Lets the GPU change its clock speed freely again."/>
-
-                <TextBlock Text="Quick undervolt" Style="{StaticResource H2}" Margin="0,22,0,0"/>
-                <TextBlock Text="Nothing above this voltage clocks higher than this frequency." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
-                <TextBlock Text="Voltage (mV)" Style="{StaticResource Lbl}"/>
-                <TextBox x:Name="UvMvBox" Text="0" ToolTip="The voltage where the speed cap starts. Points at or above it are limited."/>
-                <TextBlock Text="Frequency (MHz)" Style="{StaticResource Lbl}"/>
-                <TextBox x:Name="UvMhzBox" Text="0" ToolTip="The highest speed allowed from that voltage upward. Example: 900 mV and 1800 MHz."/>
-                <Button Content="Use selected point" Click="UseSelected" ToolTip="Fills both boxes from the point you selected on the chart."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Fills both boxes from the point you selected on the chart."/>
-                <Button Content="Preview undervolt" Click="PreviewUv" ToolTip="Shows the undervolt on the chart without changing the GPU yet."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Shows the undervolt on the chart without changing the GPU yet."/>
-
-                <TextBlock Text="Whole curve" Style="{StaticResource H2}" Margin="0,22,0,0"/>
-                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=OffsetSlider, StringFormat={}{0:+0;-0;0} MHz}"/><TextBlock Text="Offset all points" Style="{StaticResource Lbl}"/></DockPanel>
-                <Slider x:Name="OffsetSlider" Minimum="-150" Maximum="150" TickFrequency="15" IsSnapToTickEnabled="True" ToolTip="Moves the whole curve up or down by the same amount. A quick way to test a global change."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,0" Text="Moves the whole curve up or down by the same amount. A quick way to test a global change."/>
-                <Button Content="Preview offset" Click="OffsetCurve" ToolTip="Shows the offset on the chart without changing the GPU yet."/>
-                <Button Content="Reset preview to stock" Click="ResetCurve" ToolTip="Puts the chart back to the stock curve (nothing is sent to the GPU)."/>
-
-                <Button Content="Apply curve to GPU" Style="{StaticResource Primary}" Click="ApplyCurveClick" Margin="0,22,0,0" ToolTip="Writes the curve you see to the GPU, then reads it back to check the driver accepted it. Resets after a reboot."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Writes the curve you see to the GPU, then reads it back to check the driver accepted it. Resets after a reboot."/>
-                <Button Content="Reload from GPU" Click="ReloadCurve" ToolTip="Reads the real curve from the GPU again, discarding what you changed on the chart."/>
-                <TextBlock Style="{StaticResource Sub}" Margin="0,12,0,0"
-                           Text="After applying, NovaTune reads the curve back and tells you if the driver ignored it. Run NovaTune as administrator."/>
-              </StackPanel>
-            </Border>
-          </ScrollViewer>
         </Grid>
 
         <!-- OSD -->

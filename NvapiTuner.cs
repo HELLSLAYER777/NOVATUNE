@@ -33,30 +33,60 @@ public sealed class NvapiTuner : IDisposable
     }
 
     // Offsets in MHz (as shown by the driver for the clock domain), power in %.
-    // NVML first; NVAPI P-states only as a fallback.
-    public string Apply(int coreMhz, int memMhz, float powerPercent)
+    // Applies core, memory and power. Order of attempts for each item: the driver (NVML), then NVAPI directly
+    // (the voltage/frequency curve for the core clock), then the NVAPI performance-state and power-policy calls.
+    public string ApplyTuning(int coreMhz, int memMhz, float powerPct, List<VfPoint>? curve)
     {
-        if (!Nvml.Available) return ApplyViaWrapper(coreMhz, memMhz, powerPercent);
         var log = new StringBuilder();
-        var e1 = Nvml.SetCoreOffset(coreMhz); log.AppendLine(e1 is null ? $"Core offset {coreMhz:+#;-#;0} MHz applied." : "Core offset failed: " + e1);
-        var e2 = Nvml.SetMemOffsetDisplay(memMhz); log.AppendLine(e2 is null ? $"Memory offset {memMhz:+#;-#;0} MHz applied." : "Memory offset failed: " + e2);
-        var e3 = Nvml.SetPowerPercent(powerPercent); log.AppendLine(e3 is null ? $"Power target {powerPercent:0}% applied." : "Power target failed: " + e3);
-        if ((e1 is not null || e2 is not null || e3 is not null) && _gpu is not null)
-            log.AppendLine("Trying the NVAPI fallback...").Append(ApplyViaWrapper(coreMhz, memMhz, powerPercent));
+        bool memOk = false, powerOk = false, coreOk = false;
+        if (Nvml.Available)
+        {
+            var e = Nvml.SetMemOffsetDisplay(memMhz); memOk = e is null;
+            log.AppendLine(memOk ? $"Memory offset {memMhz:+#;-#;0} MHz applied." : "Memory offset: the driver refused (" + e + ").");
+            e = Nvml.SetPowerPercent(powerPct); powerOk = e is null;
+            log.AppendLine(powerOk ? $"Power target {powerPct:0}% applied." : "Power target: the driver refused (" + e + ").");
+        }
+        if (curve is { Count: > 0 })
+        {
+            Nvml.SetCoreOffset(0); // the curve carries the core shift, so the driver offset must not add to it
+            var r = ApplyCurve(curve);
+            log.AppendLine("Core clock (curve): " + r);
+            coreOk = r.StartsWith("Wrote");
+        }
+        else if (Nvml.Available && Nvml.SetCoreOffset(coreMhz) is null)
+        {
+            coreOk = true;
+            log.AppendLine($"Core offset {coreMhz:+#;-#;0} MHz applied.");
+        }
+        else
+        {
+            try
+            {
+                var pts = ReadCurve(); VfMath.Offset(pts, coreMhz);
+                var r = ApplyCurve(pts);
+                log.AppendLine("Core clock (NVAPI curve): " + r);
+                coreOk = r.StartsWith("Wrote");
+            }
+            catch (Exception ex) { log.AppendLine("NVAPI curve not available: " + ex.Message); }
+        }
+        if (!memOk || !powerOk || !coreOk)
+        {
+            log.AppendLine("NVAPI fallback:");
+            if (!memOk || !coreOk) log.Append(WrapperClocks(coreOk ? 0 : coreMhz, memOk ? 0 : memMhz));
+            if (!powerOk) log.Append(WrapperPower(powerPct));
+        }
         return log.ToString();
     }
 
-    string ApplyViaWrapper(int coreMhz, int memMhz, float powerPercent)
+    string WrapperClocks(int coreMhz, int memMhz)
     {
-        if (_gpu is null) return "NVAPI unavailable: " + Error;
-        var log = new StringBuilder();
+        if (_gpu is null) return "  NVAPI performance states unavailable.\n";
         try
         {
             var (cLo, cHi) = DeltaRange(PublicClockDomain.Graphics);
             var (mLo, mHi) = DeltaRange(PublicClockDomain.Memory);
             int coreKhz = Math.Clamp(coreMhz * 1000, cLo, cHi);
             int memKhz = Math.Clamp(memMhz * 1000, mLo, mHi);
-
             var clocks = new[]
             {
                 new PerformanceStates20ClockEntryV1(PublicClockDomain.Graphics, new PerformanceStates20ParameterDelta(coreKhz)),
@@ -65,10 +95,14 @@ public sealed class NvapiTuner : IDisposable
             var p0 = new PerformanceStates20InfoV1.PerformanceState20(
                 PerformanceStateId.P0_3DPerformance, clocks, new PerformanceStates20BaseVoltageEntryV1[0]);
             GPUApi.SetPerformanceStates20(_gpu.Handle, new PerformanceStates20InfoV1(new[] { p0 }, 2, 0));
-            log.AppendLine($"Clocks applied: core {coreKhz / 1000:+#;-#;0} MHz, memory {memKhz / 1000:+#;-#;0} MHz");
+            return $"  Clocks (performance states): core {coreKhz / 1000:+#;-#;0} MHz, memory {memKhz / 1000:+#;-#;0} MHz.\n";
         }
-        catch (Exception ex) { log.AppendLine("Clock offsets failed: " + ex.Message); }
+        catch (Exception ex) { return "  Clock offsets failed: " + ex.Message + "\n"; }
+    }
 
+    string WrapperPower(float powerPercent)
+    {
+        if (_gpu is null) return "  NVAPI power policies unavailable.\n";
         try
         {
             var info = _gpu.PerformanceControl.PowerLimitInformation.FirstOrDefault();
@@ -76,10 +110,9 @@ public sealed class NvapiTuner : IDisposable
             if (info is not null) pcm = Math.Clamp(pcm, info.MinimumPowerInPCM, info.MaximumPowerInPCM);
             var entry = new PrivatePowerPoliciesStatusV1.PowerPolicyStatusEntry(pcm);
             GPUApi.ClientPowerPoliciesSetStatus(_gpu.Handle, new PrivatePowerPoliciesStatusV1(new[] { entry }));
-            log.AppendLine($"Power target applied: {pcm / 1000f:0}%");
+            return $"  Power target (power policies): {pcm / 1000f:0}%.\n";
         }
-        catch (Exception ex) { log.AppendLine("Power target failed: " + ex.Message); }
-        return log.ToString();
+        catch (Exception ex) { return "  Power target failed: " + ex.Message + "\n"; }
     }
 
     // ---- V/F curve ----
@@ -91,7 +124,13 @@ public sealed class NvapiTuner : IDisposable
         {
             int lo = -500_000, hi = 500_000; // kHz, until the driver tells us its own range
             if (Nvml.CoreOffsetRange() is (int a, int b)) { lo = a * 1000; hi = b * 1000; }
-            return _vf.Apply(pts, lo, hi);
+            // Re-read the stock curve right before writing so every target stays exact, even if another offset just changed.
+            var fresh = _vf.Read().ToDictionary(p => p.Index);
+            var list = new List<VfPoint>();
+            foreach (var p in pts)
+                if (fresh.TryGetValue(p.Index, out var f))
+                    list.Add(new VfPoint { Index = p.Index, Mv = f.Mv, BaseMhz = f.BaseMhz, TargetMhz = p.TargetMhz, Editable = f.Editable, CurrentDeltaKHz = f.CurrentDeltaKHz });
+            return _vf.Apply(list, lo, hi);
         }
         catch (Exception ex) { return "Curve apply failed: " + ex.Message; }
     }

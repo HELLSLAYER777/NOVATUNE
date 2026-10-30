@@ -6,11 +6,19 @@ namespace NovaTune;
 
 static class Ui
 {
-    public static FormattedText Text(Visual v, string s, double size, Brush b, bool bold = false) =>
-        new(s, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal,
-                bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal),
-            size, b, VisualTreeHelper.GetDpi(v).PixelsPerDip);
+    // Text layouts are expensive to build, so identical ones are reused between frames.
+    static readonly Dictionary<(string, double, bool, Brush, double), FormattedText> Cache = new();
+    public static FormattedText Text(Visual v, string s, double size, Brush b, bool bold = false)
+    {
+        double dpi = VisualTreeHelper.GetDpi(v).PixelsPerDip;
+        var key = (s, size, bold, b, dpi);
+        if (Cache.TryGetValue(key, out var ft)) return ft;
+        if (Cache.Count > 600) Cache.Clear();
+        ft = new FormattedText(s, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal),
+            size, b, dpi);
+        return Cache[key] = ft;
+    }
     public static readonly Brush Muted = Freeze(new SolidColorBrush(Color.FromRgb(0x8A, 0x93, 0xA6)));
     public static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
 }
@@ -33,7 +41,7 @@ public sealed class Gauge : FrameworkElement
     public void AnimateTo(double v)
     {
         var a = new DoubleAnimation(v, TimeSpan.FromMilliseconds(900)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-        Timeline.SetDesiredFrameRate(a, 30);
+        Timeline.SetDesiredFrameRate(a, 20);
         BeginAnimation(ValueProperty, a);
     }
 
@@ -94,7 +102,7 @@ public sealed class AreaChart : FrameworkElement
         if (IsVisible)
         {
             var a = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(1));
-            Timeline.SetDesiredFrameRate(a, 30);
+            Timeline.SetDesiredFrameRate(a, 15);
             BeginAnimation(PhaseProperty, a);
         }
         else InvalidateVisual();

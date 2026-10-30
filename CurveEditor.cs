@@ -48,6 +48,14 @@ public sealed class CurveEditor : FrameworkElement
     }
     public void Refresh() { InvalidateVisual(); Changed?.Invoke(); }
 
+    // Sets the selected point to an exact speed (typed in a box).
+    public void SetSelectedTarget(double mhz)
+    {
+        if (Selected < 0 || Selected >= Points.Count) return;
+        Move(Selected, mhz, false);
+        Refresh();
+    }
+
     void Range()
     {
         if (Points.Count == 0) return;

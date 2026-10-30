@@ -20,6 +20,12 @@ public partial class MainWindow
     readonly AppSettings _cfg = AppSettings.Load();
     static readonly Color Gc = Color.FromRgb(0x34, 0xD3, 0x99), Ac = Color.FromRgb(0xFB, 0xBF, 0x24), Rc = Color.FromRgb(0xF8, 0x71, 0x71);
     readonly Dictionary<string, int> _zones = new();
+    sealed record Snap(SensorSample S, double? Volt, ulong? Throttle, int[] Fans);
+    volatile Snap? _snap;
+    SensorSample? _cur;
+    readonly CancellationTokenSource _cts = new();
+    volatile bool _wantVolt;
+    int _tickPending;
     RtssApp? _app;
     bool _exiting, _loadingCfg, _tipShown;
     int _stableTicks;
@@ -47,7 +53,36 @@ public partial class MainWindow
         Closing += (_, e) => { if (!_exiting && _cfg.CloseToTray) { e.Cancel = true; HideToTray(); } };
         Closed += (_, _) => _tray.Dispose();
         Loaded += (_, _) => StartupActions();
+        StartSampler();
     }
+
+    // All slow reads (sensors, drivers) happen here, off the UI thread. The UI only receives the finished result.
+    void StartSampler()
+    {
+        _ = Task.Run(async () =>
+        {
+            var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            try
+            {
+                do
+                {
+                    try
+                    {
+                        var sample = _s.Sample();
+                        _snap = new Snap(sample, _wantVolt ? _nv.CurrentMv() : null, _nv.Nvml.ThrottleReasons(), _nv.Nvml.FanSpeeds());
+                        if (Interlocked.Exchange(ref _tickPending, 1) == 0)
+                            _ = Dispatcher.InvokeAsync(() => { try { Tick(); } finally { Interlocked.Exchange(ref _tickPending, 0); } }, DispatcherPriority.Background);
+                    }
+                    catch { }
+                } while (await timer.WaitForNextTickAsync(_cts.Token));
+            }
+            catch (OperationCanceledException) { }
+        });
+    }
+
+    // Live voltage is only read while something on screen needs it.
+    void UpdateWantVolt() =>
+        _wantVolt = _cfg.Gauges.Contains("gpu_volt") || _cfg.Charts.Contains("gpu_volt") || PageTuning.Visibility == Visibility.Visible;
 
     // ---- dashboard ----
     void BuildCards(Metric m)
@@ -86,6 +121,7 @@ public partial class MainWindow
         ChartHost.Columns = charts.Count <= 1 ? 1 : charts.Count <= 4 ? 2 : 3;
         int n = 0;
         foreach (var card in GaugeHost.Children.OfType<Border>().Concat(ChartHost.Children.OfType<Border>())) Enter(card, n++);
+        UpdateWantVolt();
     }
 
     // Cards fade and rise into place one after another.
@@ -118,7 +154,7 @@ public partial class MainWindow
         var card = (Style)FindResource("CardStyle");
         foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
         {
-            if (c is Border b && b.Style == card && b.Child is not (DataGrid or CurveEditor or FanCurveEditor)) AttachHover(b);
+            if (c is Border b && b.Style == card && (b.Tag as string) != "nohover" && b.Child is not (DataGrid or CurveEditor or FanCurveEditor)) AttachHover(b);
             AttachHoverAll(c);
         }
     }
@@ -134,30 +170,29 @@ public partial class MainWindow
 
     void TickCore()
     {
+        var snap = _snap; if (snap is null) return;
         _tick++;
-        var r = _s.Poll();
+        var S = snap.S; _cur = S;
+        var r = S.Readings;
         if (PageSensors.Visibility == Visibility.Visible)
         {
             var q = FilterBox.Text.Trim();
             SensorGrid.ItemsSource = q == "" ? r : r.Where(x =>
                 x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Hardware.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         }
-        var temp = _s.GpuTemp();
-        var load = _s.GpuValue(SensorType.Load, "Core");
-        var power = _s.GpuValue(SensorType.Power);
-        var clock = _s.GpuValue(SensorType.Clock, "Core");
+        var temp = S.GpuTemp; var load = S.GpuLoad; var power = S.GpuPower; var clock = S.GpuClock;
         UpdateOsd(temp, load, power, clock); // also refreshes _app (RTSS frame data)
 
         var v = new Dictionary<string, double?>
         {
             ["gpu_temp"] = temp, ["gpu_load"] = load, ["gpu_power"] = power, ["gpu_clock"] = clock,
-            ["gpu_memclock"] = _s.GpuValue(SensorType.Clock, "Memory"),
-            ["vram"] = _s.GpuValue(SensorType.SmallData, "Memory Used"),
-            ["gpu_fan"] = _s.GpuValue(SensorType.Control, "Fan"),
-            ["gpu_volt"] = _cfg.Gauges.Contains("gpu_volt") || _cfg.Charts.Contains("gpu_volt") ? _nv.CurrentMv() : null,
-            ["cpu_load"] = _s.CpuValue(SensorType.Load, "Total"),
-            ["cpu_temp"] = _s.CpuTemp(),
-            ["ram"] = _s.MemValue(),
+            ["gpu_memclock"] = S.MemClock,
+            ["vram"] = S.Vram,
+            ["gpu_fan"] = S.FanPct,
+            ["gpu_volt"] = snap.Volt,
+            ["cpu_load"] = S.CpuLoad,
+            ["cpu_temp"] = S.CpuTemp,
+            ["ram"] = S.Ram,
             ["fps"] = _app?.Fps, ["frametime"] = _app?.FrameMs,
         };
         if (clock is float clk && power is float pwr && pwr > 1) v["efficiency"] = clk / pwr;
@@ -185,7 +220,7 @@ public partial class MainWindow
         }
 
         // What is holding the GPU back?
-        var lim = NvmlApi.Limiter(_nv.Nvml.ThrottleReasons());
+        var lim = NvmlApi.Limiter(snap.Throttle);
         LimiterText.Text = "Limiter: " + lim.Label;
         LimiterText.Foreground = lim.Kind switch { "none" => Green, "unknown" => Ui.Muted, "power" => Amber, _ => Red };
         if (load is float lw && lw > 85 && temp is float tw) _stats.Busy(tw, lim.Kind);
@@ -198,8 +233,8 @@ public partial class MainWindow
             SessionText.Text = _stats.Summary();
             if (_tick % 5 == 0 || InsightText.Text == "") InsightText.Text = _stats.Insights();
         }
-        if (PageCurve.Visibility == Visibility.Visible) { Editor.LiveMv = _nv.CurrentMv(); Editor.Refresh(); }
-        if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); UpdateFanChannels(); }
+        if (PageTuning.Visibility == Visibility.Visible) { Editor.LiveMv = snap.Volt; Editor.Refresh(); }
+        if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); UpdateFanChannels(snap); }
 
         try { Watchdog(temp); if (_tick % 3 == 0) GameWatch(); }
         catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
@@ -224,7 +259,7 @@ public partial class MainWindow
     // ---- sensor driver and fan channels ----
     void UpdateDriverStatus()
     {
-        bool installed = SensorService.PawnIoInstalled; var ct = _s.CpuTemp();
+        bool installed = SensorService.PawnIoInstalled; var ct = _cur?.CpuTemp;
         DriverStatus.Text = (installed ? "PawnIO driver: installed." : "PawnIO driver: not installed.") + "\n"
             + (ct is float f ? $"CPU temperature: {f:0} °C (working)" : "CPU temperature: not available.");
         if (_tick == 3 && ct is null)
@@ -238,9 +273,9 @@ public partial class MainWindow
         catch (Exception ex) { StatusText.Text = "Could not open the browser: " + ex.Message; }
     }
 
-    void UpdateFanChannels()
+    void UpdateFanChannels(Snap snap)
     {
-        var sp = _nv.Nvml.FanSpeeds(); var rpm = _s.GpuFanRpms();
+        var sp = snap.Fans; var rpm = snap.S.FanRpms;
         var text = $"{_nv.Nvml.FanCount} control channel(s): " + (sp.Length == 0 ? "not available" : string.Join("   ", sp.Select((v, i) => $"#{i + 1} {(v >= 0 ? v + "%" : "--")}")));
         if (rpm.Count > 0) text += "\nSensors: " + string.Join("   ", rpm.Select(r => $"{r.Name} {r.Rpm:0} RPM"));
         FanChannelText.Text = text;
@@ -272,10 +307,10 @@ public partial class MainWindow
             "perf" => (PowerPctSlider.Maximum, "Performance"),
             _ => (100.0, "Balanced"),
         };
-        CoreSlider.Value = 0; MemSlider.Value = 0; PowerPctSlider.Value = pct;
+        MemSlider.Value = 0; PowerPctSlider.Value = pct; SetCoreUi(0);
         _curve = FanCurve.Presets[preset].ToList(); FanEditor.SetPoints(_curve);
         AutoFan.IsChecked = true;
-        StatusText.Text = _nv.Apply(0, 0, (float)PowerPctSlider.Value).Trim() + $" Fan curve: {preset}.";
+        StatusText.Text = ApplyAll().Trim() + $" Fan curve: {preset}.";
     }
 
     // ---- tray and settings ----

@@ -3,9 +3,15 @@ namespace NovaTune;
 
 public record Reading(string Hardware, string Name, string Type, float? Value);
 
+// Everything the app needs from the sensors, read together on a background thread.
+public sealed record SensorSample(List<Reading> Readings, float? GpuTemp, float? GpuLoad, float? GpuPower, float? GpuClock,
+    float? MemClock, float? Vram, float? FanPct, float? CpuLoad, float? CpuTemp, float? Ram, List<(string Name, float Rpm)> FanRpms);
+
 public sealed class SensorService : IDisposable
 {
     readonly Computer _pc = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsStorageEnabled = true };
+    readonly object _gate = new();
+    int _polls;
     public string? Error { get; }
     public SensorService()
     {
@@ -18,15 +24,25 @@ public sealed class SensorService : IDisposable
     IEnumerable<IHardware> Gpus() => All().Where(h =>
         h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel);
 
-    public List<Reading> Poll()
+    // Reads every sensor once. Slow to run (drivers, drives), so call it from a background thread only.
+    public SensorSample Sample()
     {
-        var list = new List<Reading>();
-        foreach (var h in All())
+        lock (_gate)
         {
-            try { h.Update(); } catch { continue; }
-            list.AddRange(h.Sensors.Select(s => new Reading(h.Name, s.Name, s.SensorType.ToString(), s.Value)));
+            bool slow = _polls++ % 15 == 0; // drives are slow to read, so they are refreshed every 15 seconds
+            var list = new List<Reading>();
+            foreach (var h in All())
+            {
+                if (!(h.HardwareType == HardwareType.Storage && !slow))
+                {
+                    try { h.Update(); } catch { continue; }
+                }
+                list.AddRange(h.Sensors.Select(x => new Reading(h.Name, x.Name, x.SensorType.ToString(), x.Value)));
+            }
+            return new SensorSample(list, GpuTemp(), GpuValue(SensorType.Load, "Core"), GpuValue(SensorType.Power),
+                GpuValue(SensorType.Clock, "Core"), GpuValue(SensorType.Clock, "Memory"), GpuValue(SensorType.SmallData, "Memory Used"),
+                GpuValue(SensorType.Control, "Fan"), CpuValue(SensorType.Load, "Total"), CpuTemp(), MemValue(), GpuFanRpms());
         }
-        return list;
     }
 
     public float? GpuTemp() => Gpus().SelectMany(h => h.Sensors)
@@ -61,17 +77,20 @@ public sealed class SensorService : IDisposable
     public float? MemValue() => All().Where(h => h.HardwareType == HardwareType.Memory).SelectMany(h => h.Sensors)
         .FirstOrDefault(x => x.SensorType == SensorType.Load && x.Name == "Memory")?.Value;
 
-    public void SetFan(int pct)
+    public void SetFan(int pct) { lock (_gate) SetFanCore(pct); }
+    public void FanAuto() { lock (_gate) FanAutoCore(); }
+
+    void SetFanCore(int pct)
     {
         foreach (var s in Gpus().SelectMany(h => h.Sensors).Where(s => s.SensorType == SensorType.Control))
             s.Control?.SetSoftware(Math.Clamp(pct, 0, 100));
     }
 
-    public void FanAuto()
+    void FanAutoCore()
     {
         foreach (var s in Gpus().SelectMany(h => h.Sensors).Where(s => s.SensorType == SensorType.Control))
             s.Control?.SetDefault();
     }
 
-    public void Dispose() => _pc.Close();
+    public void Dispose() { lock (_gate) _pc.Close(); }
 }
