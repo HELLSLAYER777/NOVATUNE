@@ -42,7 +42,7 @@ public sealed class NvapiTuner : IDisposable
         if (Nvml.Available)
         {
             var e = Nvml.SetMemOffsetDisplay(memMhz); memOk = e is null;
-            log.AppendLine(memOk ? $"Memory offset {memMhz:+#;-#;0} MHz applied." : "Memory offset: the driver refused (" + e + ").");
+            log.AppendLine(memOk ? $"Memory offset {memMhz:+#;-#;0} MHz applied" + Reads(Nvml.MemOffsetNowDisplay()) : "Memory offset: the driver refused (" + e + ").");
             e = Nvml.SetPowerPercent(powerPct); powerOk = e is null;
             log.AppendLine(powerOk ? $"Power target {powerPct:0}% applied." : "Power target: the driver refused (" + e + ").");
         }
@@ -56,7 +56,7 @@ public sealed class NvapiTuner : IDisposable
         else if (Nvml.Available && Nvml.SetCoreOffset(coreMhz) is null)
         {
             coreOk = true;
-            log.AppendLine($"Core offset {coreMhz:+#;-#;0} MHz applied.");
+            log.AppendLine($"Core offset {coreMhz:+#;-#;0} MHz applied" + Reads(Nvml.CoreOffsetNow()));
         }
         else
         {
@@ -78,6 +78,18 @@ public sealed class NvapiTuner : IDisposable
         return log.ToString();
     }
 
+    static string Reads(int? v) => v is int x ? $" (the GPU reports {x:+#;-#;0} MHz)." : ".";
+
+    int? PstateDeltaKhz(PublicClockDomain d)
+    {
+        try
+        {
+            var p0 = _gpu!.PerformanceStatesInfo.PerformanceStates.First(s => s.StateId == PerformanceStateId.P0_3DPerformance);
+            return p0.Clocks.First(x => x.ClockDomain == d).ClockDeltaInkHz;
+        }
+        catch { return null; }
+    }
+
     string WrapperClocks(int coreMhz, int memMhz)
     {
         if (_gpu is null) return "  NVAPI performance states unavailable.\n";
@@ -95,7 +107,8 @@ public sealed class NvapiTuner : IDisposable
             var p0 = new PerformanceStates20InfoV1.PerformanceState20(
                 PerformanceStateId.P0_3DPerformance, clocks, new PerformanceStates20BaseVoltageEntryV1[0]);
             GPUApi.SetPerformanceStates20(_gpu.Handle, new PerformanceStates20InfoV1(new[] { p0 }, 2, 0));
-            return $"  Clocks (performance states): core {coreKhz / 1000:+#;-#;0} MHz, memory {memKhz / 1000:+#;-#;0} MHz.\n";
+            return $"  Clocks (performance states): requested core {coreKhz / 1000:+#;-#;0} MHz, memory {memKhz / 1000:+#;-#;0} MHz"
+                + (PstateDeltaKhz(PublicClockDomain.Memory) is int rm ? $"; the GPU now reports memory {rm / 1000:+#;-#;0} MHz" : "") + ".\n";
         }
         catch (Exception ex) { return "  Clock offsets failed: " + ex.Message + "\n"; }
     }

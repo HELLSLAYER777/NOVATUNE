@@ -95,7 +95,8 @@ public sealed class CurveEditor : FrameworkElement
             dc.DrawLine(grid, new Point(x, T), new Point(x, h - B));
             dc.DrawText(t, new Point(x - t.Width / 2, h - B + 6));
         }
-        for (double f = _y0; f <= _y1; f += 100)
+        double fs = _y1 - _y0 > 2500 ? 500 : _y1 - _y0 > 1200 ? 200 : 100; // fewer labels on tall ranges
+        for (double f = Math.Ceiling(_y0 / fs) * fs; f <= _y1; f += fs)
         {
             double y = Y(f); var t = Ui.Text(this, $"{f:0}", 10, Ui.Muted);
             dc.DrawLine(grid, new Point(L, y), new Point(w - R, y));

@@ -16,6 +16,12 @@ public sealed class NvmlApi : IDisposable
     public delegate int FDevFan(IntPtr dev, uint fan);
     public delegate int FLock(IntPtr dev, uint min, uint max);
     public delegate int FDev(IntPtr dev);
+    public delegate int FGetInt(IntPtr dev, out int v);
+    public delegate int FClockOffsets(IntPtr dev, ref ClockOffset info);
+
+    // Layout of the driver's clock-offset request (24 bytes). Type 0 = graphics, 2 = memory; state 0 = the top performance state.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ClockOffset { public uint Version, Type, PState; public int OffsetMhz, MinMhz, MaxMhz; }
     public delegate int FFanOut(IntPtr dev, uint fan, out uint v);
     public delegate int FU64(IntPtr dev, out ulong v);
 
@@ -23,6 +29,8 @@ public sealed class NvmlApi : IDisposable
     FRange? _gpcRange, _memRange; FSetInt? _setGpc, _setMem;
     FU2? _powerConstraints, _fanMinMax, _lockedNone; FU1? _powerDefault, _numFans; FSetU? _setPower;
     FU64? _throttle;
+    FClockOffsets? _getOffsets, _setOffsets;
+    FGetInt? _getGpcNow, _getMemNow;
     FFanOut? _getFan;
     FFan? _setFan, _policy; FDevFan? _defFan; FLock? _lock; FDev? _unlock;
     bool _fanManual;
@@ -53,6 +61,8 @@ public sealed class NvmlApi : IDisposable
             _numFans = Fn<FU1>("nvmlDeviceGetNumFans"); _fanMinMax = Fn<FU2>("nvmlDeviceGetMinMaxFanSpeed");
             _setFan = Fn<FFan>("nvmlDeviceSetFanSpeed_v2"); _policy = Fn<FFan>("nvmlDeviceSetFanControlPolicy");
             _defFan = Fn<FDevFan>("nvmlDeviceSetDefaultFanSpeed_v2");
+            _getOffsets = Fn<FClockOffsets>("nvmlDeviceGetClockOffsets"); _setOffsets = Fn<FClockOffsets>("nvmlDeviceSetClockOffsets");
+            _getGpcNow = Fn<FGetInt>("nvmlDeviceGetGpcClkVfOffset"); _getMemNow = Fn<FGetInt>("nvmlDeviceGetMemClkVfOffset");
             _getFan = Fn<FFanOut>("nvmlDeviceGetFanSpeed_v2");
             _throttle = Fn<FU64>("nvmlDeviceGetCurrentClocksEventReasons") ?? Fn<FU64>("nvmlDeviceGetCurrentClocksThrottleReasons");
             _lock = Fn<FLock>("nvmlDeviceSetGpuLockedClocks"); _unlock = Fn<FDev>("nvmlDeviceResetGpuLockedClocks");
@@ -69,10 +79,54 @@ public sealed class NvmlApi : IDisposable
     };
 
     // Core offset in MHz. Memory offsets are shown in "display" MHz (NVML's wire value is twice that).
-    public (int Min, int Max)? CoreOffsetRange() => Available && _gpcRange is not null && _gpcRange(_dev, out var a, out var b) == 0 ? (a, b) : null;
-    public (int Min, int Max)? MemOffsetRange() => Available && _memRange is not null && _memRange(_dev, out var a, out var b) == 0 ? (a / 2, b / 2) : null;
-    public string? SetCoreOffset(int mhz) => _setGpc is null ? "not supported by this driver" : Ok(_setGpc(_dev, mhz));
-    public string? SetMemOffsetDisplay(int mhz) => _setMem is null ? "not supported by this driver" : Ok(_setMem(_dev, mhz * 2));
+    const uint ClockOffsetVersion = 24u | (1u << 24); // structure size | (version 1 << 24)
+
+    // Current driver interface (offsets per performance state). The older per-domain calls stay as a fallback.
+    (int Min, int Max, int Now)? ReadOffset(uint type)
+    {
+        if (!Available || _getOffsets is null) return null;
+        var i = new ClockOffset { Version = ClockOffsetVersion, Type = type, PState = 0 };
+        return _getOffsets(_dev, ref i) == 0 ? (i.MinMhz, i.MaxMhz, i.OffsetMhz) : null;
+    }
+
+    string? WriteOffset(uint type, int wireMhz)
+    {
+        if (!Available || _setOffsets is null) return "not supported by this driver";
+        var i = new ClockOffset { Version = ClockOffsetVersion, Type = type, PState = 0, OffsetMhz = wireMhz };
+        return Ok(_setOffsets(_dev, ref i));
+    }
+
+    public (int Min, int Max)? CoreOffsetRange()
+    {
+        if (ReadOffset(0) is { } m) return (m.Min, m.Max);
+        return Available && _gpcRange is not null && _gpcRange(_dev, out var a, out var b) == 0 ? (a, b) : null;
+    }
+
+    public (int Min, int Max)? MemOffsetRange()
+    {
+        if (ReadOffset(2) is { } m) return (m.Min / 2, m.Max / 2);
+        return Available && _memRange is not null && _memRange(_dev, out var a, out var b) == 0 ? (a / 2, b / 2) : null;
+    }
+
+    // What the GPU reports right now, used to prove a write really took effect.
+    public int? CoreOffsetNow() => ReadOffset(0) is { } m ? m.Now : Available && _getGpcNow is not null && _getGpcNow(_dev, out var v) == 0 ? v : null;
+    public int? MemOffsetNowDisplay() => ReadOffset(2) is { } m ? m.Now / 2 : Available && _getMemNow is not null && _getMemNow(_dev, out var v) == 0 ? v / 2 : null;
+
+    public string? SetCoreOffset(int mhz)
+    {
+        var e = WriteOffset(0, mhz);
+        if (e is null) return null;
+        return _setGpc is null ? e : Ok(_setGpc(_dev, mhz));
+    }
+
+    // The driver counts memory offsets in effective MHz, which is twice the value other tools display.
+    public string? SetMemOffsetDisplay(int mhz)
+    {
+        var e = WriteOffset(2, mhz * 2);
+        if (e is null) return null;
+        return _setMem is null ? e : Ok(_setMem(_dev, mhz * 2));
+    }
+
     static string? Ok(int r) => r == 0 ? null : Err(r);
 
     public (uint Min, uint Max, uint Def)? PowerLimitsMw()
