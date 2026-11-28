@@ -18,6 +18,7 @@ public sealed class NvapiTuner : IDisposable
     readonly VfRaw _vf = new();
     public NvmlApi Nvml { get; } = new();
     public string? Error { get; }
+    public bool ReadOnly { get; set; }
     public bool Available => _gpu is not null || Nvml.Available || _vf.Ready;
     public string GpuName => _gpu?.FullName ?? "NVIDIA GPU";
 
@@ -37,6 +38,7 @@ public sealed class NvapiTuner : IDisposable
     // (the voltage/frequency curve for the core clock), then the NVAPI performance-state and power-policy calls.
     public string ApplyTuning(int coreMhz, int memMhz, float powerPct, List<VfPoint>? curve)
     {
+        if (ReadOnly) return "Read-only mode: nothing was changed.";
         var log = new StringBuilder();
         bool memOk = false, powerOk = false, coreOk = false;
         if (Nvml.Available)
@@ -133,6 +135,7 @@ public sealed class NvapiTuner : IDisposable
 
     public string ApplyCurve(List<VfPoint> pts)
     {
+        if (ReadOnly) return "Read-only mode: nothing was changed.";
         try
         {
             int lo = -500_000, hi = 500_000; // kHz, until the driver tells us its own range
@@ -142,7 +145,7 @@ public sealed class NvapiTuner : IDisposable
             var list = new List<VfPoint>();
             foreach (var p in pts)
                 if (fresh.TryGetValue(p.Index, out var f))
-                    list.Add(new VfPoint { Index = p.Index, Mv = f.Mv, BaseMhz = f.BaseMhz, TargetMhz = p.TargetMhz, Editable = f.Editable, CurrentDeltaKHz = f.CurrentDeltaKHz });
+                    list.Add(new VfPoint { Index = p.Index, Mv = f.Mv, BaseMhz = f.BaseMhz, TargetMhz = p.TargetMhz, Editable = f.Editable, CurrentDeltaKHz = f.CurrentDeltaKHz, ForceDeltaKhz = p.ForceDeltaKhz });
             return _vf.Apply(list, lo, hi);
         }
         catch (Exception ex) { return "Curve apply failed: " + ex.Message; }
@@ -157,10 +160,57 @@ public sealed class NvapiTuner : IDisposable
     // Hard clock pin through NVML (minimum = maximum).
     public string PinClock(double mhz)
     {
+        if (ReadOnly) return "Read-only mode: nothing was changed.";
         var e = Nvml.PinClock((uint)Math.Round(mhz));
         return e is null ? $"GPU clock pinned at {mhz:0} MHz." : "Pin failed: " + e;
     }
-    public string ReleasePin() { var e = Nvml.ReleasePin(); return e is null ? "Clock pin released." : "Release failed: " + e; }
+    public string ReleasePin() {
+        if (ReadOnly) return "Read-only mode: nothing was changed.";
+        var e = Nvml.ReleasePin(); return e is null ? "Clock pin released." : "Release failed: " + e; }
+
+    // Locks the GPU to one voltage point. Pass null to release.
+    public string LockVoltage(double? mv)
+    {
+        if (ReadOnly) return "Read-only mode: nothing was changed.";
+        if (_gpu is null) return "NVAPI unavailable: " + Error;
+        try
+        {
+            var l = mv is double v
+                ? new PrivateClockBoostLockV2.ClockBoostLock(PublicClockDomain.Graphics, ClockLockMode.Manual, (uint)Math.Round(v * 1000))
+                : new PrivateClockBoostLockV2.ClockBoostLock(PublicClockDomain.Graphics, ClockLockMode.None, 0);
+            GPUApi.SetClockBoostLock(_gpu.Handle, new PrivateClockBoostLockV2(new[] { l }));
+            return mv is double m ? $"Voltage point locked at {m:0} mV." : "Voltage lock released.";
+        }
+        catch (Exception ex) { return "Voltage lock failed: " + ex.Message; }
+    }
+
+    // Read-only check of what this GPU and driver allow. Nothing is changed.
+    public string SelfTest()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"GPU: {GpuName}   Driver: {Nvml.DriverVersion() ?? "n/a"}   VBIOS: {Nvml.Vbios() ?? "n/a"}");
+        sb.AppendLine($"NVAPI loaded: {(_vf.Ready ? "yes" : "no (" + _vf.Error + ")")}");
+        try
+        {
+            var pts = _vf.Read();
+            sb.AppendLine($"V/F curve readable: yes, {pts.Count} points, {pts.Count(p => p.Editable)} editable, {pts.Min(p => p.Mv):0} to {pts.Max(p => p.Mv):0} mV");
+        }
+        catch (Exception ex) { sb.AppendLine("V/F curve readable: no (" + ex.Message + ")"); }
+        sb.AppendLine($"NVML loaded: {(Nvml.Available ? "yes" : "no (" + Nvml.Error + ")")}");
+        if (Nvml.Available)
+        {
+            sb.AppendLine($"Clock offsets: current driver interface {(Nvml.HasModernOffsets ? "yes" : "no")}, older interface {(Nvml.HasLegacyOffsets ? "yes" : "no")}");
+            var l = ReadLimits();
+            if (l is not null) sb.AppendLine($"Core offset {l.CoreMin:+0;-0;0} to {l.CoreMax:+0;-0;0} MHz, memory offset {l.MemMin:+0;-0;0} to {l.MemMax:+0;-0;0} MHz");
+            var pw = Nvml.PowerLimitsMw();
+            sb.AppendLine(pw is { } p ? $"Power limit: {p.Min / 1000.0:0.#} to {p.Max / 1000.0:0.#} W (default {p.Def / 1000.0:0.#} W)" : "Power limit: not readable");
+            sb.AppendLine($"Temperature target: {(Nvml.Threshold(5) is uint tt ? tt + " °C" : "not supported")}");
+            sb.AppendLine($"Fan channels: {Nvml.FanCount} (allowed {Nvml.FanRange.Min} to {Nvml.FanRange.Max} %)");
+            sb.AppendLine($"Limit reasons readable: {(Nvml.ThrottleReasons() is not null ? "yes" : "no")}");
+        }
+        sb.AppendLine($"PawnIO driver (CPU temperature): {(SensorService.PawnIoInstalled ? "installed" : "not installed")}");
+        return sb.ToString();
+    }
 
     public double? CurrentMv()
     {

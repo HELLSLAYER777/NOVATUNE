@@ -4,7 +4,7 @@ namespace NovaTune;
 
 public record Profile(int PowerLimitW, string Clocks, bool AutoFan, List<FanPoint> Curve,
     int CoreOffsetMhz = 0, int MemOffsetMhz = 0, float PowerPercent = 100,
-    int UvMv = 0, int UvMhz = 0, bool Osd = true);
+    int UvMv = 0, int UvMhz = 0, bool Osd = true, int FixedFan = 0);
 
 public static class ProfileStore
 {

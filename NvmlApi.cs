@@ -17,6 +17,14 @@ public sealed class NvmlApi : IDisposable
     public delegate int FLock(IntPtr dev, uint min, uint max);
     public delegate int FDev(IntPtr dev);
     public delegate int FGetInt(IntPtr dev, out int v);
+    public delegate int FGetT(IntPtr dev, uint type, out uint v);
+    public delegate int FSetThr(IntPtr dev, uint type, ref int temp);
+    public delegate int FStrDev(IntPtr dev, IntPtr buf, uint len);
+    public delegate int FStrSys(IntPtr buf, uint len);
+    public delegate int FMemInfo(IntPtr dev, ref NvmlMemory m);
+    public delegate int FUtil(IntPtr dev, ref NvmlUtil u);
+    [StructLayout(LayoutKind.Sequential)] public struct NvmlMemory { public ulong Total, Free, Used; }
+    [StructLayout(LayoutKind.Sequential)] public struct NvmlUtil { public uint Gpu, Memory; }
     public delegate int FClockOffsets(IntPtr dev, ref ClockOffset info);
 
     // Layout of the driver's clock-offset request (24 bytes). Type 0 = graphics, 2 = memory; state 0 = the top performance state.
@@ -29,6 +37,9 @@ public sealed class NvmlApi : IDisposable
     FRange? _gpcRange, _memRange; FSetInt? _setGpc, _setMem;
     FU2? _powerConstraints, _fanMinMax, _lockedNone; FU1? _powerDefault, _numFans; FSetU? _setPower;
     FU64? _throttle;
+    FU1? _powerUsage, _powerLimit, _powerEnforced, _pcieGen, _pcieWidth, _pcieMaxGen, _pcieMaxWidth;
+    FGetT? _temp, _clockInfo, _maxClock, _threshold, _pcieTp;
+    FSetThr? _setThr; FStrDev? _name, _vbios, _uuid; FStrSys? _driverVer; FMemInfo? _memInfo; FUtil? _util; FGetInt? _pstate;
     FClockOffsets? _getOffsets, _setOffsets;
     FGetInt? _getGpcNow, _getMemNow;
     FFanOut? _getFan;
@@ -61,6 +72,15 @@ public sealed class NvmlApi : IDisposable
             _numFans = Fn<FU1>("nvmlDeviceGetNumFans"); _fanMinMax = Fn<FU2>("nvmlDeviceGetMinMaxFanSpeed");
             _setFan = Fn<FFan>("nvmlDeviceSetFanSpeed_v2"); _policy = Fn<FFan>("nvmlDeviceSetFanControlPolicy");
             _defFan = Fn<FDevFan>("nvmlDeviceSetDefaultFanSpeed_v2");
+            _powerUsage = Fn<FU1>("nvmlDeviceGetPowerUsage"); _powerLimit = Fn<FU1>("nvmlDeviceGetPowerManagementLimit"); _powerEnforced = Fn<FU1>("nvmlDeviceGetEnforcedPowerLimit");
+            _pcieGen = Fn<FU1>("nvmlDeviceGetCurrPcieLinkGeneration"); _pcieWidth = Fn<FU1>("nvmlDeviceGetCurrPcieLinkWidth");
+            _pcieMaxGen = Fn<FU1>("nvmlDeviceGetMaxPcieLinkGeneration"); _pcieMaxWidth = Fn<FU1>("nvmlDeviceGetMaxPcieLinkWidth");
+            _temp = Fn<FGetT>("nvmlDeviceGetTemperature"); _clockInfo = Fn<FGetT>("nvmlDeviceGetClockInfo"); _maxClock = Fn<FGetT>("nvmlDeviceGetMaxClockInfo");
+            _threshold = Fn<FGetT>("nvmlDeviceGetTemperatureThreshold"); _pcieTp = Fn<FGetT>("nvmlDeviceGetPcieThroughput");
+            _setThr = Fn<FSetThr>("nvmlDeviceSetTemperatureThreshold");
+            _name = Fn<FStrDev>("nvmlDeviceGetName"); _vbios = Fn<FStrDev>("nvmlDeviceGetVbiosVersion"); _uuid = Fn<FStrDev>("nvmlDeviceGetUUID");
+            _driverVer = Fn<FStrSys>("nvmlSystemGetDriverVersion"); _memInfo = Fn<FMemInfo>("nvmlDeviceGetMemoryInfo");
+            _util = Fn<FUtil>("nvmlDeviceGetUtilizationRates"); _pstate = Fn<FGetInt>("nvmlDeviceGetPerformanceState");
             _getOffsets = Fn<FClockOffsets>("nvmlDeviceGetClockOffsets"); _setOffsets = Fn<FClockOffsets>("nvmlDeviceSetClockOffsets");
             _getGpcNow = Fn<FGetInt>("nvmlDeviceGetGpcClkVfOffset"); _getMemNow = Fn<FGetInt>("nvmlDeviceGetMemClkVfOffset");
             _getFan = Fn<FFanOut>("nvmlDeviceGetFanSpeed_v2");
@@ -173,6 +193,63 @@ public sealed class NvmlApi : IDisposable
             for (uint f = 0; f < FanCount; f++) l.Add(_getFan(_dev, f, out var sp) == 0 ? (int)sp : -1);
         return l.ToArray();
     }
+
+    // ---- readings and advanced controls ----
+    uint? U(FU1? f) => Available && f is not null && f(_dev, out var v) == 0 ? v : null;
+    uint? UT(FGetT? f, uint t) => Available && f is not null && f(_dev, t, out var v) == 0 ? v : null;
+    public uint? PowerUsageMw() => U(_powerUsage);
+    public uint? PowerLimitNowMw() => U(_powerLimit);
+    public uint? PowerEnforcedMw() => U(_powerEnforced);
+    public uint? PowerDefaultMw() => U(_powerDefault);
+    public uint? TemperatureC() => UT(_temp, 0);
+    public uint? Threshold(uint type) => UT(_threshold, type);   // 0 shutdown, 1 slowdown, 2 memory max, 3 GPU max, 4/5/6 target min/current/max
+    public uint? ClockMhz(uint type) => UT(_clockInfo, type);    // 0 graphics, 1 SM, 2 memory, 3 video
+    public uint? MaxClockMhz(uint type) => UT(_maxClock, type);
+    public uint? PcieKBps(uint counter) => UT(_pcieTp, counter); // 0 transmit, 1 receive
+    public uint? PcieGen() => U(_pcieGen);
+    public uint? PcieWidth() => U(_pcieWidth);
+    public uint? PcieMaxGen() => U(_pcieMaxGen);
+    public uint? PcieMaxWidth() => U(_pcieMaxWidth);
+    public int? PState() => Available && _pstate is not null && _pstate(_dev, out var p) == 0 ? p : null;
+
+    public (ulong Total, ulong Free, ulong Used)? Memory()
+    {
+        if (!Available || _memInfo is null) return null;
+        var m = new NvmlMemory();
+        return _memInfo(_dev, ref m) == 0 ? (m.Total, m.Free, m.Used) : null;
+    }
+
+    public (uint Gpu, uint Mem)? Utilization()
+    {
+        if (!Available || _util is null) return null;
+        var u = new NvmlUtil();
+        return _util(_dev, ref u) == 0 ? (u.Gpu, u.Memory) : null;
+    }
+
+    string? ReadStr(Func<IntPtr, int> call)
+    {
+        var buf = Marshal.AllocHGlobal(128);
+        try { for (int i = 0; i < 128; i++) Marshal.WriteByte(buf, i, 0); return call(buf) == 0 ? Marshal.PtrToStringAnsi(buf) : null; }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+    public string? DeviceName() => Available && _name is not null ? ReadStr(b => _name(_dev, b, 128)) : null;
+    public string? Vbios() => Available && _vbios is not null ? ReadStr(b => _vbios(_dev, b, 128)) : null;
+    public string? Uuid() => Available && _uuid is not null ? ReadStr(b => _uuid(_dev, b, 128)) : null;
+    public string? DriverVersion() => _driverVer is not null ? ReadStr(b => _driverVer(b, 128)) : null;
+
+    // Power cap in watts, clamped to what the driver allows.
+    public string? SetPowerWatts(double watts)
+    {
+        var l = PowerLimitsMw();
+        if (l is null || _setPower is null) return "not supported by this driver";
+        uint mw = (uint)Math.Clamp(Math.Round(watts * 1000), l.Value.Min, l.Value.Max);
+        return Ok(_setPower(_dev, mw));
+    }
+
+    public string? SetThreshold(uint type, int temp) => !Available || _setThr is null ? "not supported by this driver" : Ok(_setThr(_dev, type, ref temp));
+    public string? SetClockRange(uint minMhz, uint maxMhz) => !Available || _lock is null ? "not supported by this driver" : Ok(_lock(_dev, minMhz, maxMhz));
+    public bool HasModernOffsets => ReadOffset(0) is not null;
+    public bool HasLegacyOffsets => _setGpc is not null || _setMem is not null;
 
     public ulong? ThrottleReasons() => Available && _throttle is not null && _throttle(_dev, out var v) == 0 ? v : null;
 

@@ -41,10 +41,14 @@ public partial class MainWindow : Window
         ApplyDriverLimits();
         Editor.Changed += CurveChanged;
         Editor.ShiftProvider = () => ShiftBox.IsChecked == true;
+        Editor.ShowOriginalProvider = () => ShowOrigBox.IsChecked == true;
+        _nv.ReadOnly = App.ReadOnly;
+        if (App.ReadOnly) Title = "NovaTune (read-only)";
         InitFeatures();
+        InitAdvanced();
         NavOverview.IsChecked = true;
         if (_s.Error is not null) StatusText.Text = "Sensors unavailable: " + _s.Error;
-        Closed += (_, _) => { _cts.Cancel(); _log?.Dispose(); FanDefault(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
+        Closed += (_, _) => { ShutdownAdvanced(); _cts.Cancel(); _log?.Dispose(); FanDefault(); _s.Dispose(); _nv.Dispose(); _osd.Dispose(); };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -54,12 +58,13 @@ public partial class MainWindow : Window
         int on = 1, cap = 0x120D0B; // dark title bar, caption colour #0B0D12 (BGR)
         DwmSetWindowAttribute(h, 20, ref on, 4);
         DwmSetWindowAttribute(h, 35, ref cap, 4);
+        HookWindow(h);
     }
 
     void Nav(object s, RoutedEventArgs e)
     {
         var tag = (string)((RadioButton)s).Tag;
-        foreach (var p in new FrameworkElement[] { PageOverview, PageAnalytics, PageTuning, PageCooling, PageGames, PageOsd, PageSensors, PageSettings })
+        foreach (var p in new FrameworkElement[] { PageOverview, PageAnalytics, PageTelemetry, PageTuning, PageCooling, PageGames, PageOsd, PageSensors, PageAdvanced, PageSettings })
         {
             bool on = p.Name == tag;
             p.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
@@ -75,6 +80,8 @@ public partial class MainWindow : Window
         if (tag == "PageTuning" && _pts.Count == 0) LoadCurve();
         if (tag == "PageTuning") Dispatcher.InvokeAsync(() => Editor.Focus(), System.Windows.Threading.DispatcherPriority.Loaded);
         UpdateWantVolt();
+        _wantTelem = PageTelemetry.Visibility == Visibility.Visible;
+        if (tag == "PageAdvanced") UpdateAdvancedReadings();
         if (tag == "PageCooling") RefreshPresets();
     }
 
@@ -132,7 +139,7 @@ public partial class MainWindow : Window
         if (_tripped && t < soft - 8)
         {
             _tripped = false; _hardDone = false;
-            if (AutoFan.IsChecked != true) FanDefault();
+            ApplyFanMode();
             StatusText.Text = "Watchdog: temperature back to normal";
         }
     }
@@ -164,14 +171,14 @@ public partial class MainWindow : Window
             {
                 _baseline ??= CurrentProfile();
                 ApplyProfile(gp, true);
-                _osdAllowed = gp.Osd;
+                _osdAllowed = gp.Osd; _activeProfile = hit;
                 StatusText.Text = $"Game profile active: {hit}. " + StatusText.Text;
             }
             else if (_baseline is not null)
             {
                 ApplyProfile(_baseline, true);
                 _baseline = null;
-                _osdAllowed = true;
+                _osdAllowed = true; _activeProfile = "";
             }
         }
         catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
@@ -180,11 +187,13 @@ public partial class MainWindow : Window
 
     Profile CurrentProfile() => new(0, "", AutoFan.IsChecked == true, _curve,
         (int)CoreSlider.Value, (int)MemSlider.Value, (float)PowerPctSlider.Value,
-        I(UvMvBox.Text), I(UvMhzBox.Text), GameOsdBox.IsChecked == true);
+        I(UvMvBox.Text), I(UvMhzBox.Text), GameOsdBox.IsChecked == true, FixedFanBox.IsChecked == true ? (int)FixedFanSlider.Value : 0);
 
     void ApplyProfile(Profile p, bool toGpu)
     {
         AutoFan.IsChecked = p.AutoFan;
+        if (p.FixedFan > 0) FixedFanSlider.Value = p.FixedFan;
+        FixedFanBox.IsChecked = p.FixedFan > 0;
         _curve = p.Curve;
         MemSlider.Value = p.MemOffsetMhz;
         PowerPctSlider.Value = p.PowerPercent;
@@ -306,8 +315,10 @@ public partial class MainWindow : Window
     void CurveChanged()
     {
         if (Sel is not VfPoint p) return;
-        PointInfo.Text = $"{p.Mv:0} mV  ·  stock {p.BaseMhz:0} MHz  ·  change {p.TargetMhz - p.BaseMhz:+0;-0;0} MHz";
+        var (lo, hi) = Editor.Selection;
+        PointInfo.Text = $"{p.Mv:0} mV  ·  stock {p.BaseMhz:0} MHz  ·  change {p.TargetMhz - p.BaseMhz:+0;-0;0} MHz" + (hi > lo ? $"  ·  {hi - lo + 1} points selected" : "");
         if (!PointMhzBox.IsKeyboardFocused) PointMhzBox.Text = $"{p.TargetMhz:0}";
+        if (!PointOffsetBox.IsKeyboardFocused) PointOffsetBox.Text = $"{p.TargetMhz - p.BaseMhz:+0;-0;0}";
     }
 
     VfPoint? Sel => Editor.Selected >= 0 && Editor.Selected < _pts.Count ? _pts[Editor.Selected] : null;
@@ -315,9 +326,12 @@ public partial class MainWindow : Window
     void FlattenSel(object s, RoutedEventArgs e)
     {
         if (Sel is not VfPoint p) return;
-        VfMath.Flatten(_pts, p.Mv, p.TargetMhz); Editor.Refresh();
-        StatusText.Text = $"Preview: nothing above {p.Mv:0} mV exceeds {p.TargetMhz:0} MHz. Press Apply curve to GPU.";
+        Editor.Snapshot();
+        if (_cfg.DropTail) VfMath.DropTail(_pts, Editor.Selected); else VfMath.FlattenFrom(_pts, Editor.Selected);
+        Editor.Refresh();
+        StatusText.Text = $"Preview: {(_cfg.DropTail ? "drop tail" : "match tail")} from {p.Mv:0} mV at {p.TargetMhz:0} MHz. Press Apply to send it to the GPU.";
     }
+
     void UseSelected(object s, RoutedEventArgs e)
     {
         if (Sel is not VfPoint p) return;
@@ -326,12 +340,12 @@ public partial class MainWindow : Window
     void PreviewUv(object s, RoutedEventArgs e)
     {
         if (_pts.Count == 0 || I(UvMvBox.Text) <= 0 || I(UvMhzBox.Text) <= 0) return;
-        VfMath.Flatten(_pts, I(UvMvBox.Text), I(UvMhzBox.Text)); Editor.Refresh();
+        Editor.Snapshot(); VfMath.Flatten(_pts, I(UvMvBox.Text), I(UvMhzBox.Text)); Editor.Refresh();
         StatusText.Text = "Undervolt preview ready. Press Apply curve to GPU.";
     }
     void ResetCurve(object s, RoutedEventArgs e)
     {
-        VfMath.Reset(_pts); _syncing = true; CoreSlider.Value = 0; _syncing = false; Editor.Refresh();
+        Editor.Snapshot(); VfMath.Reset(_pts); _syncing = true; CoreSlider.Value = 0; _syncing = false; Editor.Refresh();
     }
     void ReloadCurve(object s, RoutedEventArgs e) => LoadCurve();
 
@@ -342,58 +356,9 @@ public partial class MainWindow : Window
     }
     void UnlockV(object s, RoutedEventArgs e) { StatusText.Text = _nv.ReleasePin(); Editor.LockMv = null; Editor.Refresh(); }
 
-    // ---- OSD (RTSS) ----
-    void UpdateOsd(float? temp, float? load, float? power, float? clock)
-    {
-        try
-        {
-            if (!_osd.Connected && _tick % 3 == 0) _osd.Open();
-            var app = _osd.Connected ? _osd.Apps().OrderByDescending(a => a.Fps).FirstOrDefault() : null;
-            _app = app;
-            OsdStatus.Text = !_osd.Connected ? "RTSS not detected. Start RivaTuner Statistics Server."
-                : app is null ? "RTSS connected. No game detected." : $"RTSS connected · {app.Name} · {app.Fps:0} FPS";
-            if (OsdEnable.IsChecked != true || !_osdAllowed || (OsdGameOnly.IsChecked == true && app is null))
-            { _osd.Clear(); OsdPreview.Text = ""; return; }
-
-            var p = new List<string>();
-            if (OsdFps.IsChecked == true && app is not null) p.Add($"FPS {app.Fps:0}");
-            if (OsdFrame.IsChecked == true && app is not null) p.Add($"{app.FrameMs:0.0} ms");
-            if (OsdTemp.IsChecked == true) p.Add("GPU " + F(temp, "°C"));
-            if (OsdLoad.IsChecked == true) p.Add("GPU load " + F(load, "%"));
-            if (OsdPower.IsChecked == true) p.Add("GPU " + F(power, "W"));
-            if (OsdClock.IsChecked == true) p.Add("GPU " + F(clock, "MHz"));
-            if (OsdVram.IsChecked == true) p.Add("VRAM " + F(_cur?.Vram, "MB"));
-            if (OsdCpuLoad.IsChecked == true) p.Add("CPU load " + F(_cur?.CpuLoad, "%"));
-            if (OsdCpuTemp.IsChecked == true) p.Add("CPU " + F(_cur?.CpuTemp, "°C"));
-            var text = string.Join(OsdSingle.IsChecked == true ? "  |  " : "\n", p);
-            OsdPreview.Text = text;
-            _osd.Write(text);
-        }
-        catch (Exception ex) { OsdStatus.Text = "OSD error: " + ex.Message; }
-    }
-
     // ---- Fan control: NVML first, LibreHardwareMonitor as fallback ----
     void SetFanPct(int pct) { if (!_nv.Nvml.SetFan(pct)) _s.SetFan(pct); }
     void FanDefault() { _nv.Nvml.FanAuto(); _s.FanAuto(); _fanLast = -1; }
-
-    // Speed goes up immediately; it only comes down once the GPU has cooled by the hysteresis.
-    void RunFan(float t)
-    {
-        int target = (int)Math.Round(FanCurve.Evaluate(_curve, t));
-        var (mn, mx) = _nv.Nvml.FanRange;
-        target = Math.Clamp(target, mn, mx);
-        if (_fanLast < 0 || target > _fanLast || t <= _fanRef - HystSlider.Value)
-        {
-            if (target != _fanLast) SetFanPct(target);
-            _fanLast = target; _fanRef = t;
-        }
-    }
-
-    void FanToggle(object s, RoutedEventArgs e)
-    {
-        _fanLast = -1;
-        if (AutoFan.IsChecked != true && !_tripped) FanDefault();
-    }
 
     void RefreshPresets() => PresetList.ItemsSource = FanPresetStore.Load().Keys.ToList();
 
@@ -424,6 +389,7 @@ public partial class MainWindow : Window
     string ApplyAll()
     {
         if (_pts.Count == 0 && EnsureCurve()) VfMath.Offset(_pts, CoreSlider.Value);
+        RememberApplied();
         return _nv.ApplyTuning((int)CoreSlider.Value, (int)MemSlider.Value, (float)PowerPctSlider.Value, _pts.Count > 0 ? _pts : null);
     }
 

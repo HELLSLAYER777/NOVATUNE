@@ -20,11 +20,11 @@ public partial class MainWindow
     readonly AppSettings _cfg = AppSettings.Load();
     static readonly Color Gc = Color.FromRgb(0x34, 0xD3, 0x99), Ac = Color.FromRgb(0xFB, 0xBF, 0x24), Rc = Color.FromRgb(0xF8, 0x71, 0x71);
     readonly Dictionary<string, int> _zones = new();
-    sealed record Snap(SensorSample S, double? Volt, ulong? Throttle, int[] Fans);
+    sealed record Snap(SensorSample S, double? Volt, ulong? Throttle, int[] Fans, uint? LimitMw, List<TelemRow>? Telem);
     volatile Snap? _snap;
     SensorSample? _cur;
     readonly CancellationTokenSource _cts = new();
-    volatile bool _wantVolt;
+    volatile bool _wantVolt, _wantTelem;
     int _tickPending;
     RtssApp? _app;
     bool _exiting, _loadingCfg, _tipShown;
@@ -69,7 +69,9 @@ public partial class MainWindow
                     try
                     {
                         var sample = _s.Sample();
-                        _snap = new Snap(sample, _wantVolt ? _nv.CurrentMv() : null, _nv.Nvml.ThrottleReasons(), _nv.Nvml.FanSpeeds());
+                        var thr = _nv.Nvml.ThrottleReasons();
+                        _snap = new Snap(sample, _wantVolt ? _nv.CurrentMv() : null, thr, _nv.Nvml.FanSpeeds(), _nv.Nvml.PowerEnforcedMw(),
+                            _wantTelem ? TelemetryRows.Build(_nv.Nvml, _nv.CurrentMv(), sample, thr) : null);
                         if (Interlocked.Exchange(ref _tickPending, 1) == 0)
                             _ = Dispatcher.InvokeAsync(() => { try { Tick(); } finally { Interlocked.Exchange(ref _tickPending, 0); } }, DispatcherPriority.Background);
                     }
@@ -119,6 +121,9 @@ public partial class MainWindow
         var charts = _cfg.Charts.Where(_chartCards.ContainsKey).ToList();
         foreach (var id in charts) ChartHost.Children.Add(_chartCards[id]);
         ChartHost.Columns = charts.Count <= 1 ? 1 : charts.Count <= 4 ? 2 : 3;
+        bool compact = _cfg.CompactDashboard;
+        foreach (var gc in _gaugeCards.Values) { gc.Width = compact ? 170 : 215; if (gc.Child is StackPanel sp && sp.Children.OfType<Gauge>().FirstOrDefault() is Gauge gg) gg.Height = compact ? 110 : 150; }
+        foreach (var cc in _chartCards.Values) cc.Height = compact ? 190 : 250;
         int n = 0;
         foreach (var card in GaugeHost.Children.OfType<Border>().Concat(ChartHost.Children.OfType<Border>())) Enter(card, n++);
         UpdateWantVolt();
@@ -172,7 +177,7 @@ public partial class MainWindow
     {
         var snap = _snap; if (snap is null) return;
         _tick++;
-        var S = snap.S; _cur = S;
+        var S = snap.S; _cur = S; _limitMw = snap.LimitMw; _fans = snap.Fans; _throttle = snap.Throttle;
         var r = S.Readings;
         if (PageSensors.Visibility == Visibility.Visible)
         {
@@ -180,7 +185,7 @@ public partial class MainWindow
             SensorGrid.ItemsSource = q == "" ? r : r.Where(x =>
                 x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Hardware.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         }
-        var temp = S.GpuTemp; var load = S.GpuLoad; var power = S.GpuPower; var clock = S.GpuClock;
+        var temp = S.GpuTemp; var load = S.GpuLoad; var power = S.GpuPower is float rawPower ? (float?)(rawPower * (float)_cfg.PowerScale) : null; var clock = S.GpuClock;
         UpdateOsd(temp, load, power, clock); // also refreshes _app (RTSS frame data)
 
         var v = new Dictionary<string, double?>
@@ -226,6 +231,8 @@ public partial class MainWindow
         if (load is float lw && lw > 85 && temp is float tw) _stats.Busy(tw, lim.Kind);
         _tray.SetText($"NovaTune · {F(temp, "°C")} · {F(load, "%")}");
         if (_tick == 3 || (PageSettings.Visibility == Visibility.Visible && _tick % 2 == 0)) UpdateDriverStatus();
+        if (PageTelemetry.Visibility == Visibility.Visible && snap.Telem is not null && _tick % 2 == 0) TelemGrid.ItemsSource = snap.Telem;
+        if (PageAdvanced.Visibility == Visibility.Visible && _tick % 2 == 0) UpdateAdvancedReadings();
 
         if (PageAnalytics.Visibility == Visibility.Visible)
         {
@@ -233,13 +240,13 @@ public partial class MainWindow
             SessionText.Text = _stats.Summary();
             if (_tick % 5 == 0 || InsightText.Text == "") InsightText.Text = _stats.Insights();
         }
-        if (PageTuning.Visibility == Visibility.Visible) { Editor.LiveMv = snap.Volt; Editor.Refresh(); }
+        if (PageTuning.Visibility == Visibility.Visible) { Editor.LiveMv = snap.Volt; Editor.LiveMhz = S.GpuClock; Editor.Refresh(); }
         if (PageCooling.Visibility == Visibility.Visible) { FanEditor.LiveTemp = temp; FanEditor.LiveFan = _fanLast >= 0 ? _fanLast : null; FanEditor.Refresh(); UpdateFanChannels(snap); }
 
         try { Watchdog(temp); if (_tick % 3 == 0) GameWatch(); }
         catch (Exception ex) { StatusText.Text = "Error: " + ex.Message; }
 
-        if (!_tripped && AutoFan.IsChecked == true && temp is float t) RunFan(t);
+        if (!_tripped && AutoFan.IsChecked == true && temp is float t) RunFan(t, S.GpuHotspot);
 
         // Crash guard: after a minute of stable running, the startup apply is considered safe.
         if (++_stableTicks == 60 && _cfg.PendingApply) { _cfg.PendingApply = false; _cfg.Save(); }
@@ -350,11 +357,13 @@ public partial class MainWindow
                 _loadingCfg = true; OptApplyStart.IsChecked = false; _loadingCfg = false;
                 StatusText.Text = "Startup apply was skipped and turned off because the last automatic apply did not finish. Check your settings, then turn it back on.";
             }
-            else if (ProfileStore.Load() is Profile p)
+            else if (StartupProfileData() is Profile p)
             {
                 _cfg.PendingApply = true; _cfg.Save();
                 ApplyProfile(p, true);
                 StatusText.Text = "Profile applied at startup. " + StatusText.Text;
+                if (_cfg.ExitAfterStartupApply && !p.AutoFan && p.FixedFan <= 0) { _cfg.PendingApply = false; _cfg.Save(); _exiting = true; Close(); return; }
+                if (_cfg.ExitAfterStartupApply) StatusText.Text += " This profile uses a fan setting, so NovaTune stays open.";
             }
         }
         bool minimized = Environment.GetCommandLineArgs().Contains("--minimized") || _cfg.StartMinimized;

@@ -110,7 +110,7 @@ public sealed class VfRaw
         var want = new Dictionary<int, int>(); int written = 0, skipped = 0; string? firstErr = null;
         foreach (var p in pts)
         {
-            int d = Math.Clamp((int)Math.Round((p.TargetMhz - p.BaseMhz) * 1000), minKHz, maxKHz);
+            int d = Math.Clamp(p.ForceDeltaKhz ?? (int)Math.Round((p.TargetMhz - p.BaseMhz) * 1000), minKHz, maxKHz);
             want[p.Index] = d;
             if (d == p.CurrentDeltaKHz) continue;
             if (!p.Editable) { skipped++; continue; }

@@ -5,7 +5,7 @@ public record Reading(string Hardware, string Name, string Type, float? Value);
 
 // Everything the app needs from the sensors, read together on a background thread.
 public sealed record SensorSample(List<Reading> Readings, float? GpuTemp, float? GpuLoad, float? GpuPower, float? GpuClock,
-    float? MemClock, float? Vram, float? FanPct, float? CpuLoad, float? CpuTemp, float? Ram, List<(string Name, float Rpm)> FanRpms);
+    float? MemClock, float? Vram, float? FanPct, float? CpuLoad, float? CpuTemp, float? Ram, List<(string Name, float Rpm)> FanRpms, float? GpuHotspot, float? GpuMemTemp);
 
 public sealed class SensorService : IDisposable
 {
@@ -41,7 +41,8 @@ public sealed class SensorService : IDisposable
             }
             return new SensorSample(list, GpuTemp(), GpuValue(SensorType.Load, "Core"), GpuValue(SensorType.Power),
                 GpuValue(SensorType.Clock, "Core"), GpuValue(SensorType.Clock, "Memory"), GpuValue(SensorType.SmallData, "Memory Used"),
-                GpuValue(SensorType.Control, "Fan"), CpuValue(SensorType.Load, "Total"), CpuTemp(), MemValue(), GpuFanRpms());
+                GpuValue(SensorType.Control, "Fan"), CpuValue(SensorType.Load, "Total"), CpuTemp(), MemValue(), GpuFanRpms(),
+                GpuValue(SensorType.Temperature, "Hot Spot"), GpuValue(SensorType.Temperature, "Memory"));
         }
     }
 
